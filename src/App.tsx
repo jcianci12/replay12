@@ -1,0 +1,930 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { initAudioEvents, useWmp } from './wmp/player';
+import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
+import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
+import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
+
+/* ---------- helpers ---------- */
+
+function albumKey(t: WmpMedia): string {
+  return `${getItemInfo(t, A.albumTitle)}|${getItemInfo(t, A.albumArtist)}`;
+}
+
+const DRAG_MIME = 'application/x-wmp-track';
+
+/** Appends a dragged track to the playlist pane ("Unsaved list") queue. */
+function queueTrackById(id: string) {
+  const st = useWmp.getState();
+  const t = st.tracks.find((x) => x.id === id);
+  if (!t) return;
+  useWmp.setState({ queue: [...st.queue, t] });
+}
+
+function useFilteredTracks(): WmpMedia[] {
+  const { tracks, scope, search, sortKey, sortDir } = useWmp();
+  return useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list = tracks;
+    if (scope.kind === 'artist') list = list.filter((t) => getItemInfo(t, A.author) === scope.value);
+    if (scope.kind === 'album') list = list.filter((t) => albumKey(t) === scope.value);
+    if (scope.kind === 'genre') list = list.filter((t) => getItemInfo(t, A.genre) === scope.value);
+    if (q) {
+      list = list.filter((t) =>
+        `${t.name} ${getItemInfo(t, A.author)} ${getItemInfo(t, A.albumTitle)} ${getItemInfo(t, A.albumArtist)} ${getItemInfo(t, A.genre)}`
+          .toLowerCase()
+          .includes(q),
+      );
+    }
+    const arr = [...list];
+    arr.sort((a, b) => {
+      const av = sortValue(a, sortKey);
+      const bv = sortValue(b, sortKey);
+      return (av < bv ? -1 : av > bv ? 1 : 0) * sortDir;
+    });
+    return arr;
+  }, [tracks, scope, search, sortKey, sortDir]);
+}
+
+function VirtualList({
+  count,
+  rowHeight,
+  render,
+  className,
+}: {
+  count: number;
+  rowHeight: number;
+  render: (index: number) => React.ReactNode;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [top, setTop] = useState(0);
+  const [height, setHeight] = useState(400);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => setHeight(el.clientHeight);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const overscan = 10;
+  const start = Math.max(0, Math.floor(top / rowHeight) - overscan);
+  const end = Math.min(count, Math.ceil((top + height) / rowHeight) + overscan);
+  const items: React.ReactNode[] = [];
+  for (let i = start; i < end; i++) {
+    items.push(
+      <div key={i} className="vrow" style={{ top: i * rowHeight, height: rowHeight }}>
+        {render(i)}
+      </div>,
+    );
+  }
+  return (
+    <div ref={ref} className={className} onScroll={(e) => setTop((e.target as HTMLDivElement).scrollTop)}>
+      <div style={{ height: count * rowHeight, position: 'relative' }}>{items}</div>
+    </div>
+  );
+}
+
+/* ---------- login ---------- */
+
+async function openExternal(url: string) {
+  try {
+    const { Capacitor } = await import('@capacitor/core');
+    if (Capacitor.isNativePlatform()) {
+      const { Browser } = await import('@capacitor/browser');
+      await Browser.open({ url });
+      return;
+    }
+  } catch {
+    /* fall through to window.open */
+  }
+  window.open(url, '_blank', 'noopener');
+}
+
+function LoginScreen() {
+  const { login, adoptSession, loading, error } = useWmp();
+  const devServer = import.meta.env.DEV ? (import.meta.env.VITE_WMP_DEV_SERVER as string | undefined) || '' : '';
+  const devUser = import.meta.env.DEV ? (import.meta.env.VITE_WMP_DEV_USER as string | undefined) || '' : '';
+  const [provider, setProvider] = useState<'jellyfin' | 'plex'>('jellyfin');
+  const [server, setServer] = useState(devServer);
+  const [username, setUsername] = useState(devUser);
+  const [password, setPassword] = useState('');
+
+  const [plexBusy, setPlexBusy] = useState(false);
+  const [plexCode, setPlexCode] = useState('');
+  const [plexUrl, setPlexUrl] = useState('');
+  const [plexMsg, setPlexMsg] = useState('');
+  const [plexServer, setPlexServer] = useState('http://192.168.1.10:32400');
+  const [plexToken, setPlexToken] = useState('');
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void login(server, username, password);
+  };
+
+  const startPlexSignIn = async () => {
+    setPlexBusy(true);
+    setPlexMsg('Waiting for Plex sign-in…');
+    setPlexCode('');
+    try {
+      const session = await plexLogin({
+        onPin: (pin) => setPlexCode(pin.code),
+        onAuthUrl: async (url) => {
+          setPlexUrl(url);
+          await openExternal(url);
+        },
+      });
+      setPlexMsg('Connected');
+      await adoptSession(session);
+    } catch (e) {
+      setPlexMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPlexBusy(false);
+    }
+  };
+
+  const connectPlexToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPlexBusy(true);
+    setPlexMsg('Connecting…');
+    try {
+      const session = await plexTokenAuth(plexServer, plexToken);
+      setPlexMsg('Connected');
+      await adoptSession(session);
+    } catch (err) {
+      setPlexMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPlexBusy(false);
+    }
+  };
+
+  return (
+    <div className="login-wrap">
+      <form className="login-card" onSubmit={submit}>
+        <div className="login-title">Replay 12</div>
+        <div className="login-sub">Music player for your Jellyfin or Plex server</div>
+        <div className="provider-tabs">
+          <button type="button" className={provider === 'jellyfin' ? 'ptab active' : 'ptab'} onClick={() => setProvider('jellyfin')}>Jellyfin</button>
+          <button type="button" className={provider === 'plex' ? 'ptab active' : 'ptab'} onClick={() => setProvider('plex')}>Plex</button>
+        </div>
+        {provider === 'jellyfin' ? (
+          <>
+            <label>
+              Server
+              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="http://192.168.1.10:8096" />
+            </label>
+            <label>
+              User
+              <input value={username} onChange={(e) => setUsername(e.target.value)} />
+            </label>
+            <label>
+              Password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+            </label>
+            <button className="btn-primary" type="submit" disabled={loading || !password}>
+              {loading ? 'Connecting…' : 'Log in'}
+            </button>
+            {error && <div className="err">{error}</div>}
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn-primary" disabled={plexBusy} onClick={() => void startPlexSignIn()}>
+              {plexBusy ? 'Waiting for Plex…' : 'Sign in with Plex'}
+            </button>
+            {plexCode && (
+              <div className="plex-code">
+                Plex code: <b>{plexCode}</b>
+                {plexUrl && (
+                  <button type="button" className="btn-small" onClick={() => void openExternal(plexUrl)}>
+                    Open sign-in page
+                  </button>
+                )}
+              </div>
+            )}
+            <details className="plex-advanced">
+              <summary>Use server URL and token</summary>
+              <label>
+                Server
+                <input value={plexServer} onChange={(e) => setPlexServer(e.target.value)} placeholder="http://192.168.1.10:32400" />
+              </label>
+              <label>
+                Plex token
+                <input type="password" value={plexToken} onChange={(e) => setPlexToken(e.target.value)} />
+              </label>
+              <button type="button" className="btn-small" disabled={plexBusy || !plexToken} onClick={(e) => void connectPlexToken(e)}>
+                Connect
+              </button>
+            </details>
+            {plexMsg && <div className="login-note">{plexMsg}</div>}
+          </>
+        )}
+        <div className="login-note">Third-party player. Not affiliated with Microsoft, Plex or Jellyfin.</div>
+      </form>
+    </div>
+  );
+}
+
+/* ---------- title bar ---------- */
+
+function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
+  const { view, setView, search, setSearch, loading, loadedCount, totalCount, loadPlaylists } = useWmp();
+  return (
+    <div className="titlebar">
+      <div className="navbtns">
+        <button className="navbtn" onClick={() => setView('songs')} title="Library">◀</button>
+        <button className="navbtn" onClick={() => setView('nowplaying')} title="Now Playing">▶</button>
+      </div>
+      <div className="crumb">
+        {side === 'library' ? 'Library' : 'Now Playing'}
+        <span className="crumb-sub">
+          {' '}· {loading ? `Loading ${loadedCount}/${totalCount}` : `${loadedCount} songs`}
+        </span>
+      </div>
+      <div className="tabs">
+        <button className={view !== 'nowplaying' ? 'tab active' : 'tab'} onClick={() => setView('songs')}>Library</button>
+        <button className={view === 'nowplaying' ? 'tab active' : 'tab'} onClick={() => setView('nowplaying')}>Now playing</button>
+      </div>
+      <input
+        className="search"
+        placeholder="Search library"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      <button className="btn-small" onClick={() => void loadPlaylists()} title="Reload playlists">⟳</button>
+    </div>
+  );
+}
+
+/* ---------- sidebar ---------- */
+
+function Sidebar() {
+  const { view, setView, tracks } = useWmp();
+  const counts = useMemo(() => {
+    const artists = new Set<string>();
+    const albums = new Set<string>();
+    const genres = new Set<string>();
+    for (const t of tracks) {
+      const a = getItemInfo(t, A.author);
+      if (a) artists.add(a);
+      const al = getItemInfo(t, A.albumTitle);
+      if (al) albums.add(albumKey(t));
+      const g = getItemInfo(t, A.genre);
+      if (g) genres.add(g);
+    }
+    return { artists: artists.size, albums: albums.size, genres: genres.size };
+  }, [tracks]);
+  const item = (key: string, label: string, count?: number) => (
+    <button className={view === key ? 'nav active' : 'nav'} onClick={() => setView(key as any)}>
+      <span>{label}</span>
+      {count !== undefined && <span className="navcount">{count}</span>}
+    </button>
+  );
+  return (
+    <div className="sidebar">
+      <div className="sidegroup">Library</div>
+      <button className={view === 'songs' ? 'nav active' : 'nav'} onClick={() => setView('songs')}>
+        <span>Music</span>
+        <span className="navcount">{tracks.length}</span>
+      </button>
+      <div className="subnav">
+        {item('artists', 'Artist', counts.artists)}
+        {item('albums', 'Album', counts.albums)}
+        {item('genres', 'Genre', counts.genres)}
+      </div>
+      <div className="sidegroup">Playlists</div>
+      {item('playlists', 'Playlists')}
+      <button className="nav disconnect" onClick={() => useWmp.getState().logout()} title="Disconnect from this server">
+        <span>Disconnect</span>
+      </button>
+    </div>
+  );
+}
+
+/* ---------- songs list ---------- */
+
+function SongsView() {
+  const { sortKey, sortDir, setSort, playTrack, requestDelete, current, loading } = useWmp();
+  const list = useFilteredTracks();
+  const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
+  const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
+  // keep VirtualList mount stable across data swaps
+  return (
+    <div className="listwrap">
+      <div className="listhead songs-cols">
+        <div onClick={() => setSort('name')}>Title{sortedMark('name')}</div>
+        <div onClick={() => setSort('duration')} className="num">Length{sortedMark('duration')}</div>
+        <div onClick={() => setSort('artist')}>Artist{sortedMark('artist')}</div>
+        <div onClick={() => setSort('album')}>Album{sortedMark('album')}</div>
+        <div onClick={() => setSort('genre')}>Genre{sortedMark('genre')}</div>
+        <div onClick={() => setSort('year')} className="num">Year{sortedMark('year')}</div>
+        <div onClick={() => setSort('playCount')} className="num">Plays{sortedMark('playCount')}</div>
+      </div>
+      {list.length === 0 && !loading ? (
+        <div className="empty">No tracks match.</div>
+      ) : (
+        <VirtualList
+          count={list.length}
+          rowHeight={24}
+          className="listbody"
+          render={(i) => {
+            const t = list[i];
+            return (
+              <div
+                className={current?.id === t.id ? 'songs-cols row playing' : 'songs-cols row'}
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
+                onDoubleClick={() => playTrack(t, list)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  requestDelete(t.id);
+                }}
+                title="Double-click to play · right-click to delete"
+              >
+                <div className="cell ellipsis">{t.name}</div>
+                <div className="num">{formatDuration(t.duration)}</div>
+                <div className="ellipsis">{getItemInfo(t, A.author)}</div>
+                <div className="ellipsis">{getItemInfo(t, A.albumTitle)}</div>
+                <div className="ellipsis">{getItemInfo(t, A.genre)}</div>
+                <div className="num">{getItemInfo(t, A.year)}</div>
+                <div className="num">{getItemInfo(t, A.playCount)}</div>
+              </div>
+            );
+          }}
+        />
+      )}
+      <div className="statusline">
+        {list.length} items, {Math.round(totalMs / 60000)} minutes total
+      </div>
+    </div>
+  );
+}
+
+/* ---------- grouped views (WMP12 album / artist layout, see docs/research/wmp12-reverse/ui) ---------- */
+
+interface AlbumGroup {
+  key: string;
+  title: string;
+  artist: string;
+  year: string;
+  genre: string;
+  tracks: WmpMedia[];
+  art?: string;
+}
+
+function Stars({ value }: { value: number }) {
+  const n = Math.max(0, Math.min(5, Math.round(value / 20)));
+  return <span className="stars" title={`Rating ${value}`}>{'★'.repeat(n)}{'☆'.repeat(5 - n)}</span>;
+}
+
+function useAlbumGroups(): AlbumGroup[] {
+  const { tracks } = useWmp();
+  const [albums, setAlbums] = useState<AlbumGroup[]>([]);
+  useEffect(() => {
+    let active = true;
+    void getAlbums().then(async (records) => {
+      const groups = await Promise.all(records.map(async (a) => ({
+        key: a.key, title: a.title, artist: a.artist, year: a.year, genre: a.genre, art: a.art,
+        tracks: (await getTracksByAlbum(a.key)).map((t) => t.media).sort((x, y) => (x.indexNumber ?? 0) - (y.indexNumber ?? 0)),
+      })));
+      if (active) setAlbums(groups.sort((a, b) => a.title.localeCompare(b.title)));
+    }).catch((e) => console.error('[wmp] album index query failed', e));
+    return () => { active = false; };
+  }, [tracks]);
+  return albums;
+}
+
+/** Album view: letter-grouped tile grid (WMP12 `Library > Music > Album`). */
+function AlbumGrid() {
+  const { playTrack } = useWmp();
+  const albums = useAlbumGroups();
+  const groups = useMemo(() => {
+    const m = new Map<string, AlbumGroup[]>();
+    for (const a of albums) {
+      const ch = a.title.trim().charAt(0).toUpperCase();
+      const letter = /[A-Z]/.test(ch) ? ch : 'Other';
+      const arr = m.get(letter) ?? [];
+      arr.push(a);
+      m.set(letter, arr);
+    }
+    return [...m.entries()].sort((x, y) =>
+      x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : x[0].localeCompare(y[0]),
+    );
+  }, [albums]);
+
+  return (
+    <div className="listwrap">
+      <div className="album-cols-head listhead">
+        <span>Album</span><span>Album artist</span><span>Genre</span><span>Release year</span>
+        <span>Count</span><span>Length</span><span>Rating</span>
+      </div>
+      <div className="albumscroll">
+        {groups.map(([letter, list]) => (
+          <div key={letter}>
+            <div className="letter-head">{letter}</div>
+            <div className="albumgrid">
+              {list.map((a) => (
+                <div
+                  key={a.key}
+                  className="albumtile"
+                  draggable
+                  onDragStart={(e) => a.tracks[0] && e.dataTransfer.setData(DRAG_MIME, a.tracks[0].id)}
+                  title={`${a.title} — double-click to play`}
+                  onDoubleClick={() => a.tracks[0] && playTrack(a.tracks[0], a.tracks)}
+                >
+                  <div className="albumart">
+                    {a.art ? <img src={a.art} alt="" loading="lazy" /> : <span>♪</span>}
+                  </div>
+                  <div className="albumtitle ellipsis">{a.title}</div>
+                  <div className="albumartist ellipsis">{a.artist}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Artist list (`Library > Music > Artist`). Double-click opens the artist page. */
+function ArtistIndex() {
+  const { tracks, setScope } = useWmp();
+  const [artists, setArtists] = useState<{ name: string; albumCount: number; trackCount: number }[]>([]);
+  useEffect(() => {
+    let active = true;
+    void getArtists().then((rows) => {
+      if (active) setArtists(rows.map((a) => ({ name: a.name, albumCount: a.albumCount, trackCount: a.trackCount })).sort((x, y) => x.name.localeCompare(y.name)));
+    }).catch((e) => console.error('[wmp] artist index query failed', e));
+    return () => { active = false; };
+  }, [tracks]);
+
+  return (
+    <div className="listwrap">
+      <div className="listhead group-cols">
+        <div>Artist</div>
+        <div>Albums</div>
+        <div className="num">Tracks</div>
+      </div>
+      <VirtualList
+        count={artists.length}
+        rowHeight={24}
+        className="listbody"
+        render={(i) => {
+          const a = artists[i];
+          return (
+            <div
+              className="group-cols row"
+              onDoubleClick={() => setScope({ kind: 'artist', value: a.name })}
+              title="Double-click to open artist"
+            >
+              <div className="ellipsis">{a.name}</div>
+              <div className="num">{a.albumCount}</div>
+              <div className="num">{a.trackCount}</div>
+            </div>
+          );
+        }}
+      />
+    </div>
+  );
+}
+
+/** Artist page (`Library > Music > Artist > <name>`): album groups + track table (WMP12). */
+function ArtistPage({ artist }: { artist: string }) {
+  const { tracks, playTrack, setScope, current } = useWmp();
+  const [albums, setAlbums] = useState<AlbumGroup[]>([]);
+  useEffect(() => {
+    let active = true;
+    void getAlbums().then(async (records) => {
+      const groups = await Promise.all(records.map(async (a) => ({
+        key: a.key, title: a.title, artist: a.artist, year: a.year, genre: a.genre, art: a.art,
+        tracks: (await getTracksByAlbum(a.key)).map((t) => t.media).filter((t) => getItemInfo(t, A.author) === artist)
+          .sort((x, y) => (x.indexNumber ?? 0) - (y.indexNumber ?? 0)),
+      })));
+      if (active) setAlbums(groups.filter((a) => a.tracks.length).sort((a, b) => (Number(a.year) || 9999) - (Number(b.year) || 9999) || a.title.localeCompare(b.title)));
+    }).catch((e) => console.error('[wmp] artist page index query failed', e));
+    return () => { active = false; };
+  }, [tracks, artist]);
+
+  return (
+    <div className="listwrap">
+      <div className="scopebar">
+        Artist: <b>{artist}</b>
+        <button className="btn-small" onClick={() => setScope({ kind: 'all' })}>Back</button>
+      </div>
+      <div className="listhead artist-cols">
+        <div>#</div><div>Title</div><div>Length</div><div>Rating</div>
+        <div>Contributing artist</div><div>Composer</div><div>Size</div><div>Parental rating</div>
+      </div>
+      <div className="listbody simple">
+        {albums.map((al) => (
+          <div key={al.key}>
+            <div className="artist-group">
+              <div className="artist-art">{al.art ? <img src={al.art} alt="" loading="lazy" /> : <span>♪</span>}</div>
+              <div className="artist-meta">
+                <div className="album-link">{al.title}</div>
+                <div className="dim small">{al.artist}</div>
+                <div className="dim small">{al.genre || 'Unknown Genre'}</div>
+                <div className="dim small">{al.year || 'Unknown Year'}</div>
+              </div>
+            </div>
+            {al.tracks.map((t, i) => (
+              <div
+                key={t.id}
+                className={current?.id === t.id ? 'artist-cols row playing' : 'artist-cols row'}
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
+                onDoubleClick={() => playTrack(t, al.tracks)}
+              >
+                <div className="num">{t.indexNumber ?? i + 1}</div>
+                <div className="ellipsis">{t.name}</div>
+                <div>{formatDuration(t.duration)}</div>
+                <div><Stars value={Number(getItemInfo(t, A.userRating)) || 0} /></div>
+                <div className="ellipsis">{getItemInfo(t, A.author)}</div>
+                <div className="ellipsis">{getItemInfo(t, 'Composer')}</div>
+                <div>{getItemInfo(t, 'Size') ? `${(Number(getItemInfo(t, 'Size')) / 1e6).toFixed(1)} MB` : ''}</div>
+                <div />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function GenreList() {
+  const { tracks, setScope } = useWmp();
+  const [genres, setGenres] = useState<[string, number][]>([]);
+  useEffect(() => {
+    let active = true;
+    void getAlbums().then(async (albums) => {
+      const map = new Map<string, number>();
+      const rows = await Promise.all(albums.map((a) => getTracksByAlbum(a.key)));
+      for (const row of rows) for (const record of row) {
+        const genre = getItemInfo(record.media, A.genre) || '(unknown genre)';
+        map.set(genre, (map.get(genre) ?? 0) + 1);
+      }
+      if (active) setGenres([...map.entries()].sort((a, b) => a[0].localeCompare(b[0])));
+    }).catch((e) => console.error('[wmp] genre index query failed', e));
+    return () => { active = false; };
+  }, [tracks]);
+  return (
+    <div className="listwrap">
+      <div className="listhead group-cols">
+        <div>Genre</div><div />
+        <div className="num">Tracks</div>
+      </div>
+      <VirtualList
+        count={genres.length}
+        rowHeight={24}
+        className="listbody"
+        render={(i) => {
+          const [name, count] = genres[i];
+          return (
+            <div className="group-cols row" onDoubleClick={() => setScope({ kind: 'genre', value: name })} title="Double-click to open">
+              <div className="ellipsis">{name}</div>
+              <div />
+              <div className="num">{count}</div>
+            </div>
+          );
+        }}
+      />
+    </div>
+  );
+}
+
+/* ---------- playlists ---------- */
+
+function PlaylistsView() {
+  const { playlists, playlistsLoading, playPlaylist } = useWmp();
+  return (
+    <div className="listwrap">
+      <div className="listhead pl-cols">
+        <div>Playlist</div>
+        <div>Items</div>
+      </div>
+      {playlistsLoading && <div className="empty">Loading playlists…</div>}
+      {!playlistsLoading && playlists.length === 0 && <div className="empty">No playlists on the server.</div>}
+      <div className="listbody simple">
+        {playlists.map((p) => (
+          <div key={p.id} className="pl-cols row" onDoubleClick={() => void playPlaylist(p.id)} title="Double-click to play">
+            <div className="ellipsis">{p.name}</div>
+            <div>{p.itemCount ?? ''}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- now playing ---------- */
+
+function NowPlaying() {
+  const { current, queue, queueIndex, playTrack, position, duration } = useWmp();
+  if (!current) {
+    return <div className="np empty-big">Nothing is playing. Pick a song in the Library.</div>;
+  }
+  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  return (
+    <div className="np">
+      <div className="np-artcol">
+        <div className="np-art">
+          {current.imageUrl ? <img src={current.imageUrl} alt="" /> : <div className="np-noart">♪</div>}
+        </div>
+        <div className="np-title">{current.name}</div>
+        <div className="np-sub">{getItemInfo(current, A.author)}</div>
+        <div className="np-sub2">
+          {getItemInfo(current, A.albumTitle)} {getItemInfo(current, A.year) && `· ${getItemInfo(current, A.year)}`}
+        </div>
+        <div className="np-progress">
+          <div className="np-progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="np-times">
+          <span>{formatDuration(position)}</span>
+          <span>{formatDuration(duration)}</span>
+        </div>
+      </div>
+      <div className="np-queue">
+        <div className="np-queue-head">Now playing list ({queue.length})</div>
+        <VirtualList
+          count={queue.length}
+          rowHeight={24}
+          className="np-queue-body"
+          render={(i) => {
+            const t = queue[i];
+            return (
+              <div
+                className={i === queueIndex ? 'np-qrow playing' : 'np-qrow'}
+                onDoubleClick={() => playTrack(t, queue)}
+                title={t.name}
+              >
+                <span className="np-qnum">{i + 1}</span>
+                <span className="ellipsis">{t.name}</span>
+                <span className="np-qlen">{formatDuration(t.duration)}</span>
+              </div>
+            );
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/* ---------- right pane: playlist ("Unsaved list" in WMP12) ---------- */
+
+function PlaylistPane() {
+  const { queue, queueIndex, current, playTrack } = useWmp();
+  const totalMs = useMemo(() => queue.reduce((n, t) => n + (t.duration || 0), 0), [queue]);
+  const mins = Math.round(totalMs / 60000);
+  return (
+    <aside
+      className="rightpane"
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const id = e.dataTransfer.getData(DRAG_MIME);
+        if (id) queueTrackById(id);
+      }}
+    >
+      <div className="rp-head">
+        <span className="rp-title">Unsaved list</span>
+        <button
+          className="btn-small"
+          title="Save this list as a playlist on your server"
+          onClick={async () => {
+            const st = useWmp.getState();
+            const name = window.prompt('Save list as', 'New playlist');
+            if (!name || !st.session) return;
+            try {
+              await createPlaylist(st.session, name, st.queue.map((t) => t.id));
+              await st.loadPlaylists();
+              useWmp.setState({ error: null });
+            } catch (e) {
+              useWmp.setState({ error: e instanceof Error ? e.message : String(e) });
+            }
+          }}
+        >
+          Save list
+        </button>
+        <button
+          className="btn-small"
+          onClick={() => useWmp.setState({ queue: [], queueIndex: -1 })}
+          title="Clear the list"
+        >
+          Clear list
+        </button>
+      </div>
+      {current ? (
+        <div className="rp-now">
+          <div className="rp-art">{current.imageUrl ? <img src={current.imageUrl} alt="" /> : <span>♪</span>}</div>
+          <div className="rp-now-meta">
+            <div className="ellipsis">{current.name}</div>
+            <div className="ellipsis dim">{getItemInfo(current, A.author)}</div>
+            <div className="ellipsis dim small">{getItemInfo(current, A.albumTitle)}</div>
+          </div>
+        </div>
+      ) : null}
+      {queue.length === 0 ? (
+        <div className="rp-empty">
+          Drag items here to create a playlist or
+          <br />
+          <b>Play favourites</b> from 'All music'.
+        </div>
+      ) : (
+        <div className="rp-list">
+          {queue.slice(0, 300).map((t, i) => (
+            <div
+              key={`${t.id}-${i}`}
+              className={i === queueIndex ? 'rp-row playing' : 'rp-row'}
+              onDoubleClick={() => playTrack(t, queue)}
+              title={t.name}
+            >
+              <span className="rp-num">{i + 1}</span>
+              <span className="ellipsis">{t.name}</span>
+              <span className="rp-len">{formatDuration(t.duration)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="rp-foot">
+        {queue.length} items{queue.length ? `, ${mins} minutes total` : ''}
+      </div>
+    </aside>
+  );
+}
+
+/* ---------- transport ---------- */
+
+function Transport() {
+  const {
+    current, playState, position, duration, volume, muted, shuffle, loop, autoRewind,
+    togglePlay, next, previous, stop, seek, setVolume, toggleMute, toggleShuffle, toggleLoop, toggleAutoRewind, requestDelete,
+  } = useWmp();
+  const playing = playState === WMPPlayState.wmppsPlaying;
+  const pct = duration > 0 ? (position / duration) * 100 : 0;
+  return (
+    <div className="transport">
+      <div className="tr-now">
+        {current ? (
+          <>
+            <div className="tr-art">{current.imageUrl ? <img src={current.imageUrl} alt="" /> : <div className="tr-noart">♪</div>}</div>
+            <div className="tr-meta">
+              <div className="ellipsis">{current.name}</div>
+              <div className="ellipsis dim">{getItemInfo(current, A.author)}</div>
+            </div>
+          </>
+        ) : (
+          <div className="tr-meta dim">Nothing playing</div>
+        )}
+      </div>
+
+      <div className="tr-center">
+        <div className="tr-buttons">
+          <button className="trbtn" onClick={toggleShuffle} title="Shuffle" style={{ color: shuffle ? '#8ec7ff' : undefined }}>⤨</button>
+          <button className="trbtn" onClick={previous} title="Previous">⏮</button>
+          <button className="trbtn play" onClick={togglePlay} title={playing ? 'Pause' : 'Play'}>{playing ? '⏸' : '▶'}</button>
+          <button className="trbtn" onClick={stop} title="Stop">⏹</button>
+          <button className="trbtn" onClick={next} title="Next">⏭</button>
+          <button className="trbtn" onClick={toggleLoop} title="Loop playlist (IWMPSettings loop)" style={{ color: loop ? '#8ec7ff' : undefined }}>🔁</button>
+          <button className="trbtn" onClick={toggleAutoRewind} title="Auto rewind at end of playlist (IWMPSettings autoRewind)" style={{ color: autoRewind ? '#8ec7ff' : undefined }}>⏪</button>
+        </div>
+        <div className="tr-seek">
+          <span className="tr-time">{formatDuration(position)}</span>
+          <input
+            type="range" min={0} max={1000} value={Math.round(pct * 10)}
+            onChange={(e) => seek(Number(e.target.value) / 1000)}
+            className="slider seek"
+          />
+          <span className="tr-time">{formatDuration(duration)}</span>
+        </div>
+      </div>
+
+      <div className="tr-right">
+        <button className="trbtn" onClick={toggleMute} title="Mute">{muted ? '🔇' : '🔊'}</button>
+        <input
+          type="range" min={0} max={100} value={volume}
+          onChange={(e) => setVolume(Number(e.target.value))}
+          className="slider vol" title={`Volume ${volume}%`}
+        />
+        {current && (
+          <button className="trbtn danger" onClick={() => requestDelete(current.id)} title="Delete current track (from disk)">🗑</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- delete confirm + errors ---------- */
+
+function DeleteDialog() {
+  const { pendingDelete, tracks, requestDelete, deleteTrack } = useWmp();
+  if (!pendingDelete) return null;
+  const t = tracks.find((x) => x.id === pendingDelete);
+  return (
+    <div className="modal-bg" onClick={() => requestDelete(null)}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-title">Delete from disk?</div>
+        <div className="modal-body">
+          <b>{t?.name ?? pendingDelete}</b>
+          <div className="dim">{t?.path}</div>
+          <div className="warn">This deletes the file on the server. It cannot be undone from this app.</div>
+        </div>
+        <div className="modal-actions">
+          <button className="btn-small" onClick={() => requestDelete(null)}>Cancel</button>
+          <button className="btn-primary" onClick={() => void deleteTrack(pendingDelete)}>Delete</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ErrorBar() {
+  const { error, stop } = useWmp();
+  const [dismissed, setDismissed] = useState('');
+  useEffect(() => {
+    if (error) setDismissed('');
+  }, [error]);
+  if (!error || dismissed === error) return null;
+  return (
+    <div className="errorbar">
+      <span>{error}</span>
+      <button onClick={() => setDismissed(error)}>✕</button>
+      <button onClick={() => { setDismissed(error); void stop(); }} className="hide">ignore</button>
+    </div>
+  );
+}
+
+/* ---------- app ---------- */
+
+export default function App() {
+  const { session, restore, view, loading, tracks, scope, login } = useWmp();
+  const didAutoLogin = useRef(false);
+
+  useEffect(() => {
+    initAudioEvents();
+    restore();
+    if ('storage' in navigator && 'persist' in navigator.storage) {
+      void navigator.storage.persist().then((persisted) => {
+        console.info(`[wmp] IndexedDB persistence ${persisted ? 'granted' : 'not granted'}`);
+      }).catch((e) => console.info('[wmp] IndexedDB persistence request failed', e));
+    }
+  }, [restore]);
+
+  // Dev convenience only: .env.local supplies VITE_WMP_DEV_* (gitignored, never shipped).
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    if (didAutoLogin.current || session) return;
+    const devUser = import.meta.env.VITE_WMP_DEV_USER as string | undefined;
+    const devPass = import.meta.env.VITE_WMP_DEV_PASS as string | undefined;
+    const devServer = (import.meta.env.VITE_WMP_DEV_SERVER as string | undefined) || 'http://192.168.6.116:8096';
+    if (devUser && devPass) {
+      didAutoLogin.current = true;
+      void login(devServer, devUser, devPass);
+    }
+  }, [session, login]);
+
+  useEffect(() => {
+    // after restoring a session on reload, fetch library if not loaded
+    if (session && tracks.length === 0 && !loading) {
+      void useWmp.getState().loadLibrary();
+      void useWmp.getState().loadPlaylists();
+    }
+  }, [session]);
+
+  if (!session) return <LoginScreen />;
+
+  const side: 'library' | 'nowplaying' = view === 'nowplaying' ? 'nowplaying' : 'library';
+  const showSongs = view === 'songs';
+  return (
+    <div className="app">
+      <TitleBar side={side} />
+      <ErrorBar />
+      {side === 'library' ? (
+        <div className="main">
+          <Sidebar />
+          <div className="content">
+            {scope.kind !== 'all' && view === 'songs' && (
+              <div className="scopebar">
+                {scope.kind}: <b>{scope.value}</b>
+                <button className="btn-small" onClick={() => useWmp.getState().setView('songs')}>Clear</button>
+              </div>
+            )}
+            {view === 'songs' && <SongsView />}
+            {view === 'artists' && (scope.kind === 'artist' && scope.value ? <ArtistPage artist={scope.value} /> : <ArtistIndex />)}
+            {view === 'albums' && <AlbumGrid />}
+            {view === 'genres' && <GenreList />}
+            {view === 'playlists' && <PlaylistsView />}
+          </div>
+          <PlaylistPane />
+        </div>
+      ) : (
+        <NowPlaying />
+      )}
+      <Transport />
+      <DeleteDialog />
+    </div>
+  );
+}

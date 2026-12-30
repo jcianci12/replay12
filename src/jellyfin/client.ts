@@ -1,0 +1,195 @@
+import { A, WmpMedia } from '../wmp/model';
+import { PlaylistInfo, Session } from '../backend/types';
+
+export type { Session };
+
+const CLIENT_NAME = 'Replay12';
+const VERSION = '0.1.0';
+
+function deviceId(): string {
+  const key = 'wmp12.deviceId';
+  let id = localStorage.getItem(key);
+  if (!id) {
+    id = 'wmp12web-' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem(key, id);
+  }
+  return id;
+}
+
+export class JellyfinError extends Error {
+  status: number;
+  constructor(message: string, status = 0) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function authHeader(): string {
+  return `MediaBrowser Client="${CLIENT_NAME}", Device="browser", DeviceId="${deviceId()}", Version="${VERSION}"`;
+}
+
+export function normalizeServer(server: string): string {
+  let s = server.trim().replace(/\/+$/, '');
+  if (s && !/^https?:\/\//i.test(s)) s = 'http://' + s;
+  return s;
+}
+
+export async function authenticate(server: string, username: string, password: string): Promise<Session> {
+  const base = normalizeServer(server);
+  let r: Response;
+  try {
+    r = await fetch(base + '/Users/AuthenticateByName', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: authHeader() },
+      body: JSON.stringify({ Username: username, Pw: password }),
+    });
+  } catch (e) {
+    throw new JellyfinError('Cannot reach the server: ' + (e instanceof Error ? e.message : String(e)));
+  }
+  if (!r.ok) throw new JellyfinError(r.status === 401 ? 'Wrong username or password.' : `Login failed (${r.status})`, r.status);
+  const j = await r.json();
+  return { provider: 'jellyfin', server: base, token: j.AccessToken, userId: j.User.Id, username: j.User.Name };
+}
+
+function headers(session: Session): HeadersInit {
+  return { 'X-Emby-Token': session.token, Accept: 'application/json' };
+}
+
+async function getJson(session: Session, path: string, params?: Record<string, string>): Promise<any> {
+  const url = new URL(session.server + path);
+  if (params) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  const r = await fetch(url, { headers: headers(session) });
+  if (!r.ok) throw new JellyfinError(`Jellyfin ${path} failed (${r.status})`, r.status);
+  return r.json();
+}
+
+const FIELDS = 'Album,AlbumArtist,AlbumArtists,Artists,Artists,Genres,MediaSources,AlbumPrimaryImageTag,Path';
+
+function imageUrl(session: Session, itemId: string, tag: string | undefined, size: number): string | undefined {
+  if (!itemId || !tag) return undefined;
+  return `${session.server}/Items/${itemId}/Images/Primary?fillHeight=${size}&quality=80&tag=${encodeURIComponent(tag)}&api_key=${encodeURIComponent(session.token)}`;
+}
+
+function mapItem(session: Session, it: any): WmpMedia {
+  const ticks: number = it.RunTimeTicks ?? 0;
+  const artists: string[] = (it.Artists ?? []).filter(Boolean);
+  const albumArtists: string[] = (it.AlbumArtists ?? []).map((x: any) => x?.Name).filter(Boolean);
+  const genres: string[] = it.Genres ?? [];
+  const primaryTag: string | undefined = it.ImageTags?.Primary ?? it.AlbumPrimaryImageTag;
+  return {
+    id: it.Id,
+    sourceUrl: `${session.server}/Audio/${it.Id}/stream?static=true&api_key=${encodeURIComponent(session.token)}`,
+    path: it.Path ?? '',
+    name: it.Name ?? '',
+    duration: Math.round(ticks / 10000),
+    albumId: it.AlbumId ?? undefined,
+    imageUrl: imageUrl(session, it.AlbumId ?? it.Id, primaryTag, 240),
+    indexNumber: it.IndexNumber ?? undefined,
+    attributes: {
+      [A.title]: it.Name ?? '',
+      [A.author]: artists.join(', '),
+      [A.albumTitle]: it.Album ?? '',
+      [A.albumArtist]: albumArtists[0] ?? '',
+      [A.genre]: genres[0] ?? '',
+      [A.trackNumber]: it.IndexNumber != null ? String(it.IndexNumber) : '',
+      [A.year]: it.ProductionYear != null ? String(it.ProductionYear) : '',
+      [A.duration]: String(Math.round(ticks / 10000)),
+      [A.playCount]: it.UserData?.PlayCount != null ? String(it.UserData.PlayCount) : '0',
+      [A.userRating]: it.UserData?.IsFavorite ? '100' : '0',
+      Size: it.MediaSources?.[0]?.Size != null ? String(it.MediaSources[0].Size) : '',
+    },
+  };
+}
+
+/** Fetches every audio item in pages. Analog of IWMPMediaCollection.getAll(). */
+export async function getAllAudio(
+  session: Session,
+  onProgress?: (loaded: number, total: number, partial: WmpMedia[]) => void,
+): Promise<WmpMedia[]> {
+  const pageSize = 500;
+  const first = await getJson(session, `/Users/${session.userId}/Items`, {
+    IncludeItemTypes: 'Audio',
+    Recursive: 'true',
+    Fields: FIELDS,
+    SortBy: 'SortName',
+    SortOrder: 'Ascending',
+    Limit: String(pageSize),
+    StartIndex: '0',
+  });
+  const total: number = first.TotalRecordCount ?? first.Items?.length ?? 0;
+  const out: WmpMedia[] = (first.Items ?? []).map((i: any) => mapItem(session, i));
+  onProgress?.(out.length, total, out.slice());
+  const pages = Math.ceil(total / pageSize);
+  const fetchPage = (p: number) =>
+    getJson(session, `/Users/${session.userId}/Items`, {
+      IncludeItemTypes: 'Audio',
+      Recursive: 'true',
+      Fields: FIELDS,
+      SortBy: 'SortName',
+      SortOrder: 'Ascending',
+      Limit: String(pageSize),
+      StartIndex: String(p * pageSize),
+    });
+  // Fetch the remaining pages in small parallel batches (WMP-fast load).
+  for (let p = 1; p < pages; p += 4) {
+    const batch = [] as number[];
+    for (let k = 0; k < 4 && p + k < pages; k++) batch.push(p + k);
+    const results = await Promise.all(batch.map(fetchPage));
+    for (const page of results) {
+      for (const i of page.Items ?? []) out.push(mapItem(session, i));
+      onProgress?.(out.length, total, out.slice());
+    }
+  }
+  return out;
+}
+
+export async function getPlaylists(session: Session): Promise<PlaylistInfo[]> {
+  const j = await getJson(session, `/Users/${session.userId}/Items`, {
+    IncludeItemTypes: 'Playlist',
+    Recursive: 'true',
+    Limit: '200',
+  });
+  return (j.Items ?? []).map((p: any) => ({ id: p.Id, name: p.Name, itemCount: p.ChildCount ?? undefined }));
+}
+
+export async function getPlaylistItems(session: Session, playlistId: string): Promise<WmpMedia[]> {
+  const j = await getJson(session, `/Playlists/${playlistId}/Items`, {
+    userId: session.userId,
+    Fields: FIELDS,
+    Limit: '2000',
+  });
+  return (j.Items ?? []).map((i: any) => mapItem(session, i));
+}
+
+/** Creates a Jellyfin playlist from the given item ids (WMP12 "Save list"). */
+export async function createPlaylist(session: Session, name: string, ids: string[]): Promise<void> {
+  if (ids.length === 0) throw new JellyfinError('Nothing to save — the list is empty.');
+  const r = await fetch(`${session.server}/Playlists`, {
+    method: 'POST',
+    headers: { ...headers(session), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Name: name, Ids: ids, UserId: session.userId, MediaType: 'Audio' }),
+  });
+  if (!r.ok) throw new JellyfinError(`Save list failed (${r.status})`, r.status);
+}
+
+/** Jellyfin delete: DELETE /Items/{id}. Only works when the user policy allows deletion. */
+export async function deleteItem(session: Session, itemId: string): Promise<void> {
+  const r = await fetch(`${session.server}/Items/${itemId}`, {
+    method: 'DELETE',
+    headers: headers(session),
+  });
+  if (!r.ok) throw new JellyfinError(`Delete failed (${r.status})`, r.status);
+}
+
+/** Reports progress for play counts. Fire-and-forget; Jellyfin ignores failures. */
+export async function reportPlaybackStopped(session: Session, itemId: string, positionTicks: number): Promise<void> {
+  try {
+    await fetch(`${session.server}/Sessions/Playing/Stopped`, {
+      method: 'POST',
+      headers: { ...headers(session), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ItemId: itemId, PositionTicks: Math.round(positionTicks) }),
+    });
+  } catch {
+    /* non-fatal */
+  }
+}
