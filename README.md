@@ -1,7 +1,10 @@
-# WMP12 web player (v0.1)
+# Replay 12 (WMP12 cleanroom web player)
 
-Windows Media Player 12 look and object model on the web, backed by the Jellyfin
-library on ubuntuserver. No WMP binaries are used at runtime.
+Windows Media Player 12 look and object model on the web, backed by the user's own
+Jellyfin or Plex server. No WMP binaries are used at runtime. Store name is
+**Replay 12** (Android package `au.com.tekonline.replay12`); see
+`docs/projects/replay12-play-store-release-20261230.md` in the IT workspace for the
+Google Play release runbook.
 
 ## Run
 
