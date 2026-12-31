@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { loadLibrary as dbLoadLibrary, saveLibrary } from '../jellyfin/libraryDb';
+import { clearSession, loadSession, saveSession } from '../storage/sessionStore';
 import { AudioSortKey, WMPPlayState, WmpMedia } from './model';
 import {
   deleteItem,
@@ -44,11 +45,15 @@ interface WmpState {
   playlists: PlaylistInfo[];
   playlistsLoading: boolean;
   pendingDelete: string | null;
+  /** Windows-style "Connect to media server" dialog visibility. */
+  connectOpen: boolean;
 
-  restore: () => void;
+  restore: () => Promise<void>;
   login: (server: string, username: string, password: string) => Promise<void>;
   adoptSession: (session: Session) => Promise<void>;
   logout: () => void;
+  openConnect: () => void;
+  closeConnect: () => void;
   loadLibrary: () => Promise<void>;
   loadPlaylists: () => Promise<void>;
   setView: (v: ViewMode) => void;
@@ -73,17 +78,7 @@ interface WmpState {
   requestDelete: (id: string | null) => void;
 }
 
-const SESSION_KEY = 'wmp12.session';
 const VOLUME_KEY = 'wmp12.volume';
-
-function loadStoredSession(): Session | null {
-  try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    return raw ? (JSON.parse(raw) as Session) : null;
-  } catch {
-    return null;
-  }
-}
 
 let audio: HTMLAudioElement | null = null;
 
@@ -171,18 +166,20 @@ export const useWmp = create<WmpState>()((set, get) => ({
   playlists: [],
   playlistsLoading: false,
   pendingDelete: null,
+  connectOpen: false,
 
-  restore: () => {
-    const s = loadStoredSession();
+  restore: async () => {
+    const s = await loadSession();
     if (s) set({ session: s });
+    else set({ connectOpen: true });
   },
 
   login: async (server, username, password) => {
     set({ error: null, loading: true });
     try {
       const session = await jellyfinAuth(server, username, password);
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      set({ session, loading: false });
+      await saveSession(session);
+      set({ session, loading: false, connectOpen: false });
       await get().loadLibrary();
       void get().loadPlaylists();
     } catch (e) {
@@ -191,8 +188,8 @@ export const useWmp = create<WmpState>()((set, get) => ({
   },
 
   adoptSession: async (session) => {
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    set({ session, loading: false, error: null });
+    await saveSession(session);
+    set({ session, loading: false, error: null, connectOpen: false });
     await get().loadLibrary();
     void get().loadPlaylists();
   },
@@ -201,12 +198,18 @@ export const useWmp = create<WmpState>()((set, get) => ({
     const a = getAudio();
     a.pause();
     a.removeAttribute('src');
-    localStorage.removeItem(SESSION_KEY);
+    void clearSession();
     set({
       session: null, tracks: [], queue: [], queueIndex: -1, current: null,
       playState: WMPPlayState.wmppsStopped, view: 'songs', scope: { kind: 'all' }, search: '',
       playlists: [], error: null, loadedCount: 0, totalCount: 0,
+      connectOpen: true,
     });
+  },
+
+  openConnect: () => set({ connectOpen: true, error: null }),
+  closeConnect: () => {
+    if (get().session) set({ connectOpen: false, error: null });
   },
 
   loadLibrary: async () => {

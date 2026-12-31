@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
 import { initAudioEvents, useWmp } from './wmp/player';
 import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
 import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
+import { ColumnWidths, useColumnWidths } from './ui/columns';
 
 /* ---------- helpers ---------- */
 
@@ -50,11 +53,15 @@ function VirtualList({
   rowHeight,
   render,
   className,
+  contentMinWidth,
+  onScrollLeft,
 }: {
   count: number;
   rowHeight: number;
   render: (index: number) => React.ReactNode;
   className?: string;
+  contentMinWidth?: number;
+  onScrollLeft?: (left: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
@@ -80,8 +87,71 @@ function VirtualList({
     );
   }
   return (
-    <div ref={ref} className={className} onScroll={(e) => setTop((e.target as HTMLDivElement).scrollTop)}>
-      <div style={{ height: count * rowHeight, position: 'relative' }}>{items}</div>
+    <div
+      ref={ref}
+      className={className}
+      onScroll={(e) => {
+        const el = e.target as HTMLDivElement;
+        setTop(el.scrollTop);
+        onScrollLeft?.(el.scrollLeft);
+      }}
+    >
+      <div style={{ height: count * rowHeight, position: 'relative', minWidth: contentMinWidth }}>{items}</div>
+    </div>
+  );
+}
+
+/* ---------- resizable column header ---------- */
+
+interface HeadCol {
+  label: React.ReactNode;
+  num?: boolean;
+  onClick?: () => void;
+  title?: string;
+}
+
+function ResizableHead({
+  cols,
+  className,
+  widths,
+  headRef,
+}: {
+  cols: HeadCol[];
+  className: string;
+  widths: ColumnWidths;
+  headRef?: React.RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div
+      ref={headRef}
+      className={'listhead ' + className}
+      style={{ ...widths.gridStyle, minWidth: widths.totalWidth }}
+      onContextMenu={(e) => {
+        if ((e.target as HTMLElement).classList.contains('col-resize')) {
+          e.preventDefault();
+          widths.reset();
+        }
+      }}
+    >
+      {cols.map((c, i) => (
+        <div
+          key={i}
+          className={c.num ? 'num' : undefined}
+          onClick={c.onClick}
+          title={c.title}
+          style={c.onClick ? undefined : { cursor: 'default' }}
+        >
+          {c.label}
+          {i < cols.length - 1 && (
+            <span
+              className="col-resize"
+              title="Drag to resize column; right-click to reset columns"
+              onPointerDown={(e) => widths.beginResize(i, e)}
+              onClick={(e) => e.stopPropagation()}
+            />
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -90,9 +160,7 @@ function VirtualList({
 
 async function openExternal(url: string) {
   try {
-    const { Capacitor } = await import('@capacitor/core');
     if (Capacitor.isNativePlatform()) {
-      const { Browser } = await import('@capacitor/browser');
       await Browser.open({ url });
       return;
     }
@@ -102,8 +170,8 @@ async function openExternal(url: string) {
   window.open(url, '_blank', 'noopener');
 }
 
-function LoginScreen() {
-  const { login, adoptSession, loading, error } = useWmp();
+function ConnectDialog() {
+  const { login, adoptSession, loading, error, session, connectOpen, closeConnect, logout } = useWmp();
   const devServer = import.meta.env.DEV ? (import.meta.env.VITE_WMP_DEV_SERVER as string | undefined) || '' : '';
   const devUser = import.meta.env.DEV ? (import.meta.env.VITE_WMP_DEV_USER as string | undefined) || '' : '';
   const [provider, setProvider] = useState<'jellyfin' | 'plex'>('jellyfin');
@@ -115,8 +183,20 @@ function LoginScreen() {
   const [plexCode, setPlexCode] = useState('');
   const [plexUrl, setPlexUrl] = useState('');
   const [plexMsg, setPlexMsg] = useState('');
-  const [plexServer, setPlexServer] = useState('http://192.168.1.10:32400');
+  const [plexServer, setPlexServer] = useState(session?.provider === 'plex' ? session.server : 'http://192.168.1.10:32400');
   const [plexToken, setPlexToken] = useState('');
+
+  useEffect(() => {
+    if (!connectOpen || !session) return;
+    if (session.provider === 'jellyfin') {
+      setServer((v) => v || session.server);
+      setUsername((v) => v || session.username);
+    } else {
+      setPlexServer((v) => v || session.server);
+    }
+  }, [connectOpen, session]);
+
+  if (!connectOpen) return null;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,7 +208,7 @@ function LoginScreen() {
     setPlexMsg('Waiting for Plex sign-in…');
     setPlexCode('');
     try {
-      const session = await plexLogin({
+      const s = await plexLogin({
         onPin: (pin) => setPlexCode(pin.code),
         onAuthUrl: async (url) => {
           setPlexUrl(url);
@@ -136,7 +216,7 @@ function LoginScreen() {
         },
       });
       setPlexMsg('Connected');
-      await adoptSession(session);
+      await adoptSession(s);
     } catch (e) {
       setPlexMsg(e instanceof Error ? e.message : String(e));
     } finally {
@@ -149,9 +229,9 @@ function LoginScreen() {
     setPlexBusy(true);
     setPlexMsg('Connecting…');
     try {
-      const session = await plexTokenAuth(plexServer, plexToken);
+      const s = await plexTokenAuth(plexServer, plexToken);
       setPlexMsg('Connected');
-      await adoptSession(session);
+      await adoptSession(s);
     } catch (err) {
       setPlexMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -160,67 +240,86 @@ function LoginScreen() {
   };
 
   return (
-    <div className="login-wrap">
-      <form className="login-card" onSubmit={submit}>
-        <div className="login-title">Replay 12</div>
-        <div className="login-sub">Music player for your Jellyfin or Plex server</div>
-        <div className="provider-tabs">
-          <button type="button" className={provider === 'jellyfin' ? 'ptab active' : 'ptab'} onClick={() => setProvider('jellyfin')}>Jellyfin</button>
-          <button type="button" className={provider === 'plex' ? 'ptab active' : 'ptab'} onClick={() => setProvider('plex')}>Plex</button>
+    <div className="modal-bg connect-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) closeConnect(); }}>
+      <div className="dialog-connect" role="dialog" aria-modal="true" aria-label="Connect to a media server">
+        <div className="dialog-titlebar">
+          <span>Connect to a media server</span>
+          {session && (
+            <button type="button" className="dialog-x" onClick={closeConnect} title="Back to the player">✕</button>
+          )}
         </div>
-        {provider === 'jellyfin' ? (
-          <>
-            <label>
-              Server
-              <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="http://192.168.1.10:8096" />
-            </label>
-            <label>
-              User
-              <input value={username} onChange={(e) => setUsername(e.target.value)} />
-            </label>
-            <label>
-              Password
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
-            </label>
-            <button className="btn-primary" type="submit" disabled={loading || !password}>
-              {loading ? 'Connecting…' : 'Log in'}
-            </button>
-            {error && <div className="err">{error}</div>}
-          </>
-        ) : (
-          <>
-            <button type="button" className="btn-primary" disabled={plexBusy} onClick={() => void startPlexSignIn()}>
-              {plexBusy ? 'Waiting for Plex…' : 'Sign in with Plex'}
-            </button>
-            {plexCode && (
-              <div className="plex-code">
-                Plex code: <b>{plexCode}</b>
-                {plexUrl && (
-                  <button type="button" className="btn-small" onClick={() => void openExternal(plexUrl)}>
-                    Open sign-in page
-                  </button>
-                )}
-              </div>
-            )}
-            <details className="plex-advanced">
-              <summary>Use server URL and token</summary>
+        <div className="dialog-body">
+          <div className="login-sub">
+            {session ? `Connected to ${session.provider === 'plex' ? 'Plex' : 'Jellyfin'} at ${session.server}` : 'Music player for your Jellyfin or Plex server'}
+          </div>
+          <div className="provider-tabs">
+            <button type="button" className={provider === 'jellyfin' ? 'ptab active' : 'ptab'} onClick={() => setProvider('jellyfin')}>Jellyfin</button>
+            <button type="button" className={provider === 'plex' ? 'ptab active' : 'ptab'} onClick={() => setProvider('plex')}>Plex</button>
+          </div>
+          {provider === 'jellyfin' ? (
+            <form className="connect-form" onSubmit={submit}>
               <label>
                 Server
-                <input value={plexServer} onChange={(e) => setPlexServer(e.target.value)} placeholder="http://192.168.1.10:32400" />
+                <input value={server} onChange={(e) => setServer(e.target.value)} placeholder="http://192.168.1.10:8096" autoFocus />
               </label>
               <label>
-                Plex token
-                <input type="password" value={plexToken} onChange={(e) => setPlexToken(e.target.value)} />
+                User
+                <input value={username} onChange={(e) => setUsername(e.target.value)} />
               </label>
-              <button type="button" className="btn-small" disabled={plexBusy || !plexToken} onClick={(e) => void connectPlexToken(e)}>
-                Connect
+              <label>
+                Password
+                <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              </label>
+              <button className="btn-primary" type="submit" disabled={loading || !password || !server || !username}>
+                {loading ? 'Connecting…' : 'Log in'}
               </button>
-            </details>
-            {plexMsg && <div className="login-note">{plexMsg}</div>}
-          </>
-        )}
-        <div className="login-note">Third-party player. Not affiliated with Microsoft, Plex or Jellyfin.</div>
-      </form>
+              {error && <div className="err">{error}</div>}
+            </form>
+          ) : (
+            <div className="connect-form">
+              <button type="button" className="btn-primary" disabled={plexBusy} onClick={() => void startPlexSignIn()}>
+                {plexBusy ? 'Waiting for Plex…' : 'Sign in with Plex'}
+              </button>
+              {plexCode && (
+                <div className="plex-code">
+                  Plex code: <b>{plexCode}</b>
+                  {plexUrl && (
+                    <button type="button" className="btn-small" onClick={() => void openExternal(plexUrl)}>
+                      Open sign-in page
+                    </button>
+                  )}
+                </div>
+              )}
+              <details className="plex-advanced">
+                <summary>Use server URL and token</summary>
+                <label>
+                  Server
+                  <input value={plexServer} onChange={(e) => setPlexServer(e.target.value)} placeholder="http://192.168.1.10:32400" />
+                </label>
+                <label>
+                  Plex token
+                  <input type="password" value={plexToken} onChange={(e) => setPlexToken(e.target.value)} />
+                </label>
+                <button type="button" className="btn-small" disabled={plexBusy || !plexToken} onClick={(e) => void connectPlexToken(e)}>
+                  Connect
+                </button>
+              </details>
+              {plexMsg && <div className="login-note">{plexMsg}</div>}
+            </div>
+          )}
+        </div>
+        <div className="dialog-foot">
+          {session ? (
+            <>
+              <button type="button" className="btn-small danger-text" onClick={() => logout()}>Disconnect</button>
+              <span className="dialog-spacer" />
+              <button type="button" className="btn-small" onClick={closeConnect}>Back</button>
+            </>
+          ) : (
+            <span className="login-note">Third-party player. Not affiliated with Microsoft, Plex or Jellyfin.</span>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -294,8 +393,8 @@ function Sidebar() {
       </div>
       <div className="sidegroup">Playlists</div>
       {item('playlists', 'Playlists')}
-      <button className="nav disconnect" onClick={() => useWmp.getState().logout()} title="Disconnect from this server">
-        <span>Disconnect</span>
+      <button className="nav disconnect" onClick={() => useWmp.getState().openConnect()} title="Change media server or account">
+        <span>Connect…</span>
       </button>
     </div>
   );
@@ -308,18 +407,25 @@ function SongsView() {
   const list = useFilteredTracks();
   const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
   const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
+  const cols = useColumnWidths('songs', 7);
+  const headRef = useRef<HTMLDivElement>(null);
   // keep VirtualList mount stable across data swaps
   return (
     <div className="listwrap">
-      <div className="listhead songs-cols">
-        <div onClick={() => setSort('name')}>Title{sortedMark('name')}</div>
-        <div onClick={() => setSort('duration')} className="num">Length{sortedMark('duration')}</div>
-        <div onClick={() => setSort('artist')}>Artist{sortedMark('artist')}</div>
-        <div onClick={() => setSort('album')}>Album{sortedMark('album')}</div>
-        <div onClick={() => setSort('genre')}>Genre{sortedMark('genre')}</div>
-        <div onClick={() => setSort('year')} className="num">Year{sortedMark('year')}</div>
-        <div onClick={() => setSort('playCount')} className="num">Plays{sortedMark('playCount')}</div>
-      </div>
+      <ResizableHead
+        headRef={headRef}
+        className="songs-cols"
+        widths={cols}
+        cols={[
+          { label: `Title${sortedMark('name')}`, onClick: () => setSort('name') },
+          { label: `Length${sortedMark('duration')}`, num: true, onClick: () => setSort('duration') },
+          { label: `Artist${sortedMark('artist')}`, onClick: () => setSort('artist') },
+          { label: `Album${sortedMark('album')}`, onClick: () => setSort('album') },
+          { label: `Genre${sortedMark('genre')}`, onClick: () => setSort('genre') },
+          { label: `Year${sortedMark('year')}`, num: true, onClick: () => setSort('year') },
+          { label: `Plays${sortedMark('playCount')}`, num: true, onClick: () => setSort('playCount') },
+        ]}
+      />
       {list.length === 0 && !loading ? (
         <div className="empty">No tracks match.</div>
       ) : (
@@ -327,11 +433,16 @@ function SongsView() {
           count={list.length}
           rowHeight={24}
           className="listbody"
+          contentMinWidth={cols.totalWidth}
+          onScrollLeft={(x) => {
+            if (headRef.current) headRef.current.scrollLeft = x;
+          }}
           render={(i) => {
             const t = list[i];
             return (
               <div
                 className={current?.id === t.id ? 'songs-cols row playing' : 'songs-cols row'}
+                style={cols.gridStyle}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
                 onDoubleClick={() => playTrack(t, list)}
@@ -459,22 +570,30 @@ function ArtistIndex() {
     return () => { active = false; };
   }, [tracks]);
 
+  const cols = useColumnWidths('artists', 3);
+  const headRef = useRef<HTMLDivElement>(null);
   return (
     <div className="listwrap">
-      <div className="listhead group-cols">
-        <div>Artist</div>
-        <div>Albums</div>
-        <div className="num">Tracks</div>
-      </div>
+      <ResizableHead
+        headRef={headRef}
+        className="group-cols"
+        widths={cols}
+        cols={[{ label: 'Artist' }, { label: 'Albums', num: true }, { label: 'Tracks', num: true }]}
+      />
       <VirtualList
         count={artists.length}
         rowHeight={24}
         className="listbody"
+        contentMinWidth={cols.totalWidth}
+        onScrollLeft={(x) => {
+          if (headRef.current) headRef.current.scrollLeft = x;
+        }}
         render={(i) => {
           const a = artists[i];
           return (
             <div
               className="group-cols row"
+              style={cols.gridStyle}
               onDoubleClick={() => setScope({ kind: 'artist', value: a.name })}
               title="Double-click to open artist"
             >
@@ -506,17 +625,35 @@ function ArtistPage({ artist }: { artist: string }) {
     return () => { active = false; };
   }, [tracks, artist]);
 
+  const cols = useColumnWidths('artistTracks', 8);
+  const headRef = useRef<HTMLDivElement>(null);
   return (
     <div className="listwrap">
       <div className="scopebar">
         Artist: <b>{artist}</b>
         <button className="btn-small" onClick={() => setScope({ kind: 'all' })}>Back</button>
       </div>
-      <div className="listhead artist-cols">
-        <div>#</div><div>Title</div><div>Length</div><div>Rating</div>
-        <div>Contributing artist</div><div>Composer</div><div>Size</div><div>Parental rating</div>
-      </div>
-      <div className="listbody simple">
+      <ResizableHead
+        headRef={headRef}
+        className="artist-cols"
+        widths={cols}
+        cols={[
+          { label: '#' },
+          { label: 'Title' },
+          { label: 'Length' },
+          { label: 'Rating' },
+          { label: 'Contributing artist' },
+          { label: 'Composer' },
+          { label: 'Size' },
+          { label: 'Parental rating' },
+        ]}
+      />
+      <div
+        className="listbody simple"
+        onScroll={(e) => {
+          if (headRef.current) headRef.current.scrollLeft = (e.target as HTMLDivElement).scrollLeft;
+        }}
+      >
         {albums.map((al) => (
           <div key={al.key}>
             <div className="artist-group">
@@ -532,6 +669,7 @@ function ArtistPage({ artist }: { artist: string }) {
               <div
                 key={t.id}
                 className={current?.id === t.id ? 'artist-cols row playing' : 'artist-cols row'}
+                style={cols.gridStyle}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
                 onDoubleClick={() => playTrack(t, al.tracks)}
@@ -569,20 +707,33 @@ function GenreList() {
     }).catch((e) => console.error('[wmp] genre index query failed', e));
     return () => { active = false; };
   }, [tracks]);
+  const cols = useColumnWidths('genres', 3);
+  const headRef = useRef<HTMLDivElement>(null);
   return (
     <div className="listwrap">
-      <div className="listhead group-cols">
-        <div>Genre</div><div />
-        <div className="num">Tracks</div>
-      </div>
+      <ResizableHead
+        headRef={headRef}
+        className="group-cols"
+        widths={cols}
+        cols={[{ label: 'Genre' }, { label: '' }, { label: 'Tracks', num: true }]}
+      />
       <VirtualList
         count={genres.length}
         rowHeight={24}
         className="listbody"
+        contentMinWidth={cols.totalWidth}
+        onScrollLeft={(x) => {
+          if (headRef.current) headRef.current.scrollLeft = x;
+        }}
         render={(i) => {
           const [name, count] = genres[i];
           return (
-            <div className="group-cols row" onDoubleClick={() => setScope({ kind: 'genre', value: name })} title="Double-click to open">
+            <div
+              className="group-cols row"
+              style={cols.gridStyle}
+              onDoubleClick={() => setScope({ kind: 'genre', value: name })}
+              title="Double-click to open"
+            >
               <div className="ellipsis">{name}</div>
               <div />
               <div className="num">{count}</div>
@@ -598,17 +749,27 @@ function GenreList() {
 
 function PlaylistsView() {
   const { playlists, playlistsLoading, playPlaylist } = useWmp();
+  const cols = useColumnWidths('playlists', 2);
+  const headRef = useRef<HTMLDivElement>(null);
   return (
     <div className="listwrap">
-      <div className="listhead pl-cols">
-        <div>Playlist</div>
-        <div>Items</div>
-      </div>
+      <ResizableHead headRef={headRef} className="pl-cols" widths={cols} cols={[{ label: 'Playlist' }, { label: 'Items' }]} />
       {playlistsLoading && <div className="empty">Loading playlists…</div>}
       {!playlistsLoading && playlists.length === 0 && <div className="empty">No playlists on the server.</div>}
-      <div className="listbody simple">
+      <div
+        className="listbody simple"
+        onScroll={(e) => {
+          if (headRef.current) headRef.current.scrollLeft = (e.target as HTMLDivElement).scrollLeft;
+        }}
+      >
         {playlists.map((p) => (
-          <div key={p.id} className="pl-cols row" onDoubleClick={() => void playPlaylist(p.id)} title="Double-click to play">
+          <div
+            key={p.id}
+            className="pl-cols row"
+            style={cols.gridStyle}
+            onDoubleClick={() => void playPlaylist(p.id)}
+            title="Double-click to play"
+          >
             <div className="ellipsis">{p.name}</div>
             <div>{p.itemCount ?? ''}</div>
           </div>
@@ -894,10 +1055,7 @@ export default function App() {
     }
   }, [session]);
 
-  if (!session) return <LoginScreen />;
-
   const side: 'library' | 'nowplaying' = view === 'nowplaying' ? 'nowplaying' : 'library';
-  const showSongs = view === 'songs';
   return (
     <div className="app">
       <TitleBar side={side} />
@@ -925,6 +1083,7 @@ export default function App() {
       )}
       <Transport />
       <DeleteDialog />
+      <ConnectDialog />
     </div>
   );
 }
