@@ -1,5 +1,6 @@
 import { A, WmpMedia } from '../wmp/model';
 import { PlaylistInfo, ProgressFn, Session } from '../backend/types';
+import { logHttp, logInfo, logWarn } from '../logging/logger';
 
 const PRODUCT = 'Replay 12';
 const VERSION = '0.2.0';
@@ -38,13 +39,26 @@ function plexHeaders(token?: string): Record<string, string> {
 }
 
 async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method || 'GET').toUpperCase();
+  const t0 = performance.now();
   let r: Response;
   try {
     r = await fetch(url, init);
   } catch (e) {
+    logHttp(method, url, 0, performance.now() - t0, 'plex network error ' + (e instanceof Error ? e.message : String(e)));
     throw new PlexError('Cannot reach Plex: ' + (e instanceof Error ? e.message : String(e)));
   }
-  if (!r.ok) throw new PlexError(`Plex request failed (${r.status})`, r.status);
+  logHttp(method, url, r.status, performance.now() - t0, 'plex');
+  if (!r.ok) {
+    let body = '';
+    try {
+      body = (await r.text()).slice(0, 300);
+    } catch {
+      /* ignore */
+    }
+    logWarn('plex request failed', { url: url.split('?')[0], status: r.status, body });
+    throw new PlexError(`Plex request failed (${r.status})`, r.status);
+  }
   return r.json() as Promise<T>;
 }
 
@@ -188,8 +202,11 @@ export async function loginWithPlex(opts: {
     if (token) break;
   }
   if (!token) throw new PlexError('Plex sign-in timed out. Try again.');
+  logInfo('plex pin claimed', {});
   const user = await getCurrentUser(token);
-  return connectToServer(token, user, opts.preferredServer);
+  const session = await connectToServer(token, user, opts.preferredServer);
+  logInfo('plex connected', { server: session.server, username: session.username });
+  return session;
 }
 
 /** Direct sign-in: user supplies a server URL and a Plex token. */

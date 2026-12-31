@@ -6,6 +6,7 @@ import {
   savePlaylistsCache,
 } from '../jellyfin/libraryDb';
 import { clearSession, loadSession, saveSession } from '../storage/sessionStore';
+import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
 import { AudioSortKey, WMPPlayState, WmpMedia } from './model';
 import {
   deleteItem,
@@ -112,9 +113,9 @@ async function refreshLibraryFromServer(session: Session, hadCache: boolean): Pr
       console.warn('[replay12] could not save library cache', e);
     }
     useWmp.setState({ tracks, loading: false, loadedCount: tracks.length, totalCount: tracks.length, error: null });
-    console.info(`[replay12] library fetched from server: ${Math.round(performance.now() - t1)} ms (${tracks.length} tracks)`);
+    logInfo('library refresh saved', { tracks: tracks.length, ms: Math.round(performance.now() - t1) });
   } catch (e) {
-    console.warn('[replay12] library refresh failed', e);
+    logWarn('library refresh failed', { error: e instanceof Error ? e.message : String(e), hadCache });
     // Offline with a cached library: stay quiet and keep the cache on screen.
     useWmp.setState({
       loading: false,
@@ -146,7 +147,12 @@ export function initAudioEvents(): void {
     }
   });
   a.addEventListener('waiting', () => useWmp.setState({ playState: WMPPlayState.wmppsBuffering }));
-  a.addEventListener('playing', () => useWmp.setState({ playState: WMPPlayState.wmppsPlaying }));
+  a.addEventListener('playing', () => {
+    logInfo('audio playing', { time: Math.round(a.currentTime * 1000) });
+    useWmp.setState({ playState: WMPPlayState.wmppsPlaying });
+  });
+  a.addEventListener('stalled', () => logWarn('audio stalled', { time: Math.round(a.currentTime * 1000) }));
+  a.addEventListener('emptied', () => logInfo('audio emptied', {}));
   a.addEventListener('timeupdate', () => {
     useWmp.setState({ position: Math.round(a.currentTime * 1000) });
   });
@@ -162,6 +168,15 @@ export function initAudioEvents(): void {
   });
   a.addEventListener('error', () => {
     const st = useWmp.getState();
+    const err = a.error;
+    logError('audio element error', {
+      current: st.current?.name,
+      id: st.current?.id,
+      code: err?.code,
+      message: err?.message,
+      networkState: a.networkState,
+      readyState: a.readyState,
+    });
     useWmp.setState({
       playState: WMPPlayState.wmppsStopped,
       error: st.current ? `Cannot play: ${st.current.name}` : 'Playback error',
@@ -177,7 +192,9 @@ function playCurrent(get: () => WmpState): void {
   if (a.src !== cur.sourceUrl) {
     a.src = cur.sourceUrl;
   }
+  logInfo('playCurrent', { name: cur.name, id: cur.id, provider: st.session?.provider });
   a.play().catch((e: unknown) => {
+    logError('audio play() rejected', { name: cur.name, error: e instanceof Error ? `${e.name}: ${e.message}` : String(e) });
     useWmp.setState({ error: 'Playback failed: ' + (e instanceof Error ? e.message : String(e)), playState: WMPPlayState.wmppsStopped });
   });
 }
@@ -214,8 +231,14 @@ export const useWmp = create<WmpState>()((set, get) => ({
 
   restore: async () => {
     const s = await loadSession();
-    if (s) set({ session: s });
-    else set({ connectOpen: true });
+    if (s) {
+      logInfo('session restored', { provider: s.provider, server: s.server, username: s.username, userId: s.userId });
+      setLogContext({ provider: s.provider, server: s.server, username: s.username });
+      set({ session: s });
+    } else {
+      logInfo('no stored session; opening connect dialog', {});
+      set({ connectOpen: true });
+    }
   },
 
   login: async (server, username, password) => {
@@ -223,20 +246,27 @@ export const useWmp = create<WmpState>()((set, get) => ({
     try {
       const session = await jellyfinAuth(server, username, password);
       await saveSession(session);
+      logInfo('jellyfin login complete', { server: session.server, username: session.username });
+      setLogContext({ provider: session.provider, server: session.server, username: session.username });
       set({ session, loading: false, connectOpen: false });
       await get().loadLibrary();
     } catch (e) {
+      logError('login failed', { error: e instanceof Error ? e.message : String(e) });
       set({ loading: false, error: e instanceof Error ? e.message : String(e) });
     }
   },
 
   adoptSession: async (session) => {
     await saveSession(session);
+    logInfo('session adopted', { provider: session.provider, server: session.server, username: session.username });
+    setLogContext({ provider: session.provider, server: session.server, username: session.username });
     set({ session, loading: false, error: null, connectOpen: false });
     await get().loadLibrary();
   },
 
   logout: () => {
+    logInfo('logout / disconnect', {});
+    setLogContext({});
     const a = getAudio();
     a.pause();
     a.removeAttribute('src');
@@ -264,13 +294,23 @@ export const useWmp = create<WmpState>()((set, get) => ({
     if (hadCache) {
       // Device cache first: the UI is usable immediately, even with no network.
       set({ tracks: cached!.tracks, loadedCount: cached!.tracks.length, totalCount: cached!.tracks.length, loading: false, error: null });
-      console.info(`[replay12] library warm load from IndexedDB: ${Math.round(performance.now() - t0)} ms (${cached!.tracks.length} tracks, saved ${new Date(cached!.savedAt).toISOString()})`);
+      logInfo('library cache hit', {
+        key,
+        tracks: cached!.tracks.length,
+        ms: Math.round(performance.now() - t0),
+        savedAt: new Date(cached!.savedAt).toISOString(),
+        ageMins: Math.round((Date.now() - cached!.savedAt) / 60000),
+      });
     } else {
+      logInfo('library cache miss', { key });
       set({ loading: true, error: null, loadedCount: 0, totalCount: 0 });
     }
     void get().loadPlaylists();
     const FRESH_MS = 24 * 60 * 60 * 1000;
-    if (hadCache && Date.now() - cached!.savedAt < FRESH_MS) return;
+    if (hadCache && Date.now() - cached!.savedAt < FRESH_MS) {
+      logInfo('library cache fresh; no network refresh', {});
+      return;
+    }
     // Missing or stale cache: fetch from the server in the background.
     void refreshLibraryFromServer(session, hadCache);
   },
@@ -287,18 +327,32 @@ export const useWmp = create<WmpState>()((set, get) => ({
     if (!session) return;
     const key = cacheKey(session);
     const cached = await loadPlaylistsCache(key);
-    if (cached) set({ playlists: cached.playlists, playlistsLoading: false, playlistsError: null });
-    else set({ playlistsLoading: true, playlistsError: null });
+    if (cached) {
+      logInfo('playlists cache hit', { count: cached.playlists.length });
+      set({ playlists: cached.playlists, playlistsLoading: false, playlistsError: null });
+    } else set({ playlistsLoading: true, playlistsError: null });
     try {
+      const t0 = performance.now();
       const playlists = await getPlaylists(session);
+      logInfo('playlists fetched', {
+        count: playlists.length,
+        names: playlists.slice(0, 20).map((p) => p.name),
+        ms: Math.round(performance.now() - t0),
+        userId: session.userId,
+        username: session.username,
+      });
       set({ playlists, playlistsLoading: false, playlistsError: null });
       void savePlaylistsCache(key, playlists);
     } catch (e) {
+      logWarn('playlists fetch failed', { error: e instanceof Error ? e.message : String(e) });
       set({ playlistsLoading: false, playlistsError: e instanceof Error ? e.message : String(e) });
     }
   },
 
-  setView: (v) => set({ view: v, scope: { kind: 'all' } }),
+  setView: (v) => {
+    logInfo('view', { view: v });
+    set({ view: v, scope: { kind: 'all' } });
+  },
   setScope: (s) => set({ scope: s }),
   setSearch: (s) => set({ search: s }),
   setSort: (k) => {
@@ -321,7 +375,9 @@ export const useWmp = create<WmpState>()((set, get) => ({
     const session = get().session;
     if (!session) return;
     try {
+      logInfo('playPlaylist start', { playlistId });
       const items = await getPlaylistItems(session, playlistId);
+      logInfo('playPlaylist items', { playlistId, count: items.length });
       if (items.length === 0) {
         set({ error: 'That playlist is empty (Jellyfin reports no items).' });
         return;
@@ -329,6 +385,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       set({ queue: items, queueIndex: 0, current: items[0], view: 'nowplaying', position: 0, duration: items[0].duration });
       playCurrent(get);
     } catch (e) {
+      logError('playPlaylist failed', { playlistId, error: e instanceof Error ? e.message : String(e) });
       set({ error: 'Playlist failed: ' + (e instanceof Error ? e.message : String(e)) });
     }
   },
@@ -459,7 +516,9 @@ export const useWmp = create<WmpState>()((set, get) => ({
     if (!st.session) return;
     try {
       await deleteItem(st.session, id);
+      logInfo('track deleted', { id });
     } catch (e) {
+      logError('delete failed', { id, error: e instanceof Error ? e.message : String(e) });
       set({ error: 'Delete failed: ' + (e instanceof Error ? e.message : String(e)), pendingDelete: null });
       return;
     }

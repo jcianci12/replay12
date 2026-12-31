@@ -1,5 +1,6 @@
 import { A, WmpMedia } from '../wmp/model';
 import { PlaylistInfo, Session } from '../backend/types';
+import { logHttp, logInfo, logWarn } from '../logging/logger';
 
 export type { Session };
 
@@ -37,6 +38,7 @@ export function normalizeServer(server: string): string {
 export async function authenticate(server: string, username: string, password: string): Promise<Session> {
   const base = normalizeServer(server);
   let r: Response;
+  const t0 = performance.now();
   try {
     r = await fetch(base + '/Users/AuthenticateByName', {
       method: 'POST',
@@ -44,10 +46,16 @@ export async function authenticate(server: string, username: string, password: s
       body: JSON.stringify({ Username: username, Pw: password }),
     });
   } catch (e) {
+    logHttp('POST', base + '/Users/AuthenticateByName', 0, performance.now() - t0, 'login network error');
     throw new JellyfinError('Cannot reach the server: ' + (e instanceof Error ? e.message : String(e)));
   }
-  if (!r.ok) throw new JellyfinError(r.status === 401 ? 'Wrong username or password.' : `Login failed (${r.status})`, r.status);
+  logHttp('POST', base + '/Users/AuthenticateByName', r.status, performance.now() - t0, 'login');
+  if (!r.ok) {
+    logWarn('jellyfin login rejected', { status: r.status, username, server: base });
+    throw new JellyfinError(r.status === 401 ? 'Wrong username or password.' : `Login failed (${r.status})`, r.status);
+  }
   const j = await r.json();
+  logInfo('jellyfin login ok', { username: j.User?.Name, userId: j.User?.Id });
   return { provider: 'jellyfin', server: base, token: j.AccessToken, userId: j.User.Id, username: j.User.Name };
 }
 
@@ -58,8 +66,25 @@ function headers(session: Session): HeadersInit {
 async function getJson(session: Session, path: string, params?: Record<string, string>): Promise<any> {
   const url = new URL(session.server + path);
   if (params) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const r = await fetch(url, { headers: headers(session) });
-  if (!r.ok) throw new JellyfinError(`Jellyfin ${path} failed (${r.status})`, r.status);
+  const t0 = performance.now();
+  let r: Response;
+  try {
+    r = await fetch(url, { headers: headers(session) });
+  } catch (e) {
+    logHttp('GET', url.toString(), 0, performance.now() - t0, path + ' ' + (e instanceof Error ? e.message : String(e)));
+    throw new JellyfinError(`Jellyfin ${path} network error: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  logHttp('GET', url.toString(), r.status, performance.now() - t0, path);
+  if (!r.ok) {
+    let body = '';
+    try {
+      body = (await r.text()).slice(0, 300);
+    } catch {
+      /* ignore */
+    }
+    logWarn('jellyfin request failed', { path, status: r.status, body });
+    throw new JellyfinError(`Jellyfin ${path} failed (${r.status})`, r.status);
+  }
   return r.json();
 }
 
@@ -107,6 +132,8 @@ export async function getAllAudio(
   onProgress?: (loaded: number, total: number, partial: WmpMedia[]) => void,
 ): Promise<WmpMedia[]> {
   const pageSize = 500;
+  const tStart = performance.now();
+  logInfo('getAllAudio start', { server: session.server, userId: session.userId });
   const first = await getJson(session, `/Users/${session.userId}/Items`, {
     IncludeItemTypes: 'Audio',
     Recursive: 'true',
@@ -140,6 +167,7 @@ export async function getAllAudio(
       onProgress?.(out.length, total, out.slice());
     }
   }
+  logInfo('getAllAudio done', { tracks: out.length, total, pages, ms: Math.round(performance.now() - tStart) });
   return out;
 }
 
