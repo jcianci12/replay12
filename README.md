@@ -81,7 +81,7 @@ Replay 12 talks only to the server URL you enter. There is no Replay 12 backend,
 
 Replay 12 is free and open source, built in spare time. If you want to help get it onto the app stores:
 
-[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](KOFI_LINK_PLACEHOLDER)
+[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/jonc43809)
 
 ## Disclaimer
 

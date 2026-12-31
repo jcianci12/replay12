@@ -8,7 +8,7 @@ import {
 import { clearSession, loadSession, saveSession } from '../storage/sessionStore';
 import { startRealtime, stopRealtime } from '../backend/realtime';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
-import { AudioSortKey, WMPPlayState, WmpMedia } from './model';
+import { A, AudioSortKey, getItemInfo, WMPPlayState, WmpMedia } from './model';
 import {
   deleteItem,
   getAllAudio,
@@ -173,8 +173,137 @@ function getAudio(): HTMLAudioElement {
   return audio;
 }
 
+/* ---------- lock-screen / Control Centre media session ---------- */
+
+interface MediaSessionLike {
+  metadata: unknown;
+  playbackState: 'none' | 'paused' | 'playing';
+  setActionHandler: (action: string, handler: ((details: any) => void) | null) => void;
+  setPositionState?: (state: { duration?: number; playbackRate?: number; position?: number }) => void;
+}
+
+function mediaSession(): MediaSessionLike | null {
+  const nav = navigator as unknown as { mediaSession?: MediaSessionLike };
+  return nav.mediaSession ?? null;
+}
+
+function lockArtwork(media: WmpMedia): { src: string; sizes: string; type: string }[] {
+  if (!media.imageUrl) return [];
+  // Ask Jellyfin for a larger cover for the lock screen / Control Centre.
+  const src = media.imageUrl.replace(/([?&])fillHeight=\d+/, '$1fillHeight=600');
+  return [{ src, sizes: '600x600', type: 'image/jpeg' }];
+}
+
+function updateMediaSession(s: WmpState): void {
+  const ms = mediaSession();
+  if (!ms) return;
+  const cur = s.current;
+  if (!cur) {
+    try {
+      ms.metadata = null;
+      ms.playbackState = 'none';
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  const MM = (window as unknown as { MediaMetadata?: new (init: Record<string, unknown>) => unknown }).MediaMetadata;
+  if (MM) {
+    try {
+      ms.metadata = new MM({
+        title: cur.name,
+        artist: getItemInfo(cur, A.author) || undefined,
+        album: getItemInfo(cur, A.albumTitle) || undefined,
+        artwork: lockArtwork(cur),
+      });
+    } catch (e) {
+      logWarn('media session metadata failed', { error: String(e) });
+    }
+  }
+  const playing = s.playState === WMPPlayState.wmppsPlaying || s.playState === WMPPlayState.wmppsBuffering;
+  try {
+    ms.playbackState = playing ? 'playing' : 'paused';
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (ms.setPositionState && s.duration > 0) {
+      const dur = s.duration / 1000;
+      ms.setPositionState({
+        duration: dur,
+        playbackRate: 1,
+        position: Math.max(0, Math.min(dur, s.position / 1000)),
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+let mediaSessionInit = false;
+
+function initMediaSession(): void {
+  const ms = mediaSession();
+  logInfo('media session support', {
+    supported: !!ms,
+    mediaMetadata: typeof (window as unknown as { MediaMetadata?: unknown }).MediaMetadata !== 'undefined',
+    actionHandlers: !!ms?.setActionHandler,
+  });
+  if (!ms || mediaSessionInit) return;
+  mediaSessionInit = true;
+  const set = (action: string, fn: (d?: any) => void) => {
+    try {
+      ms.setActionHandler(action, (d) => {
+        logInfo('media session action', { action });
+        fn(d);
+      });
+    } catch (e) {
+      logWarn('media session handler unsupported', { action, error: String(e) });
+    }
+  };
+  set('play', () => {
+    const st = useWmp.getState();
+    const a = getAudio();
+    if (a.paused && st.current) playCurrent(() => useWmp.getState());
+  });
+  set('pause', () => {
+    getAudio().pause();
+  });
+  set('stop', () => useWmp.getState().stop());
+  set('previoustrack', () => useWmp.getState().previous());
+  set('nexttrack', () => useWmp.getState().next());
+  set('seekto', (d) => {
+    const st = useWmp.getState();
+    if (d && typeof d.seekTime === 'number' && st.duration > 0) {
+      useWmp.getState().seek(d.seekTime / (st.duration / 1000));
+    }
+  });
+  set('seekbackward', (d) => {
+    const st = useWmp.getState();
+    if (st.duration > 0) useWmp.getState().seek(Math.max(0, (st.position - (d?.seekOffset ?? 10) * 1000) / st.duration));
+  });
+  set('seekforward', (d) => {
+    const st = useWmp.getState();
+    if (st.duration > 0) useWmp.getState().seek(Math.min(1, (st.position + (d?.seekOffset ?? 10) * 1000) / st.duration));
+  });
+  useWmp.subscribe((s, prev) => {
+    if (
+      s.current?.id !== prev.current?.id ||
+      s.current?.sourceUrl !== prev.current?.sourceUrl ||
+      s.playState !== prev.playState ||
+      Math.abs(s.position - prev.position) >= 5000
+    ) {
+      updateMediaSession(s);
+    }
+  });
+}
+
+let audioEventsInit = false;
+
 /** Wires the single audio element to the store. Called once at app start. */
 export function initAudioEvents(): void {
+  if (audioEventsInit) return;
+  audioEventsInit = true;
   const a = getAudio();
   a.addEventListener('play', () => useWmp.setState({ playState: WMPPlayState.wmppsPlaying }));
   a.addEventListener('pause', () => {
@@ -219,6 +348,7 @@ export function initAudioEvents(): void {
       error: st.current ? `Cannot play: ${st.current.name}` : 'Playback error',
     });
   });
+  initMediaSession();
 }
 
 function playCurrent(get: () => WmpState): void {
