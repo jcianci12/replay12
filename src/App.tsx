@@ -327,7 +327,7 @@ function ConnectDialog() {
 /* ---------- title bar ---------- */
 
 function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
-  const { view, setView, search, setSearch, loading, loadedCount, totalCount, loadPlaylists } = useWmp();
+  const { view, setView, search, setSearch, loading, loadedCount, totalCount, loadPlaylists, refreshLibrary } = useWmp();
   return (
     <div className="titlebar">
       <div className="navbtns">
@@ -350,6 +350,7 @@ function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
         value={search}
         onChange={(e) => setSearch(e.target.value)}
       />
+      <button className="btn-small" onClick={() => void refreshLibrary()} title="Refresh library from server">↻</button>
       <button className="btn-small" onClick={() => void loadPlaylists()} title="Reload playlists">⟳</button>
     </div>
   );
@@ -748,14 +749,22 @@ function GenreList() {
 /* ---------- playlists ---------- */
 
 function PlaylistsView() {
-  const { playlists, playlistsLoading, playPlaylist } = useWmp();
+  const { playlists, playlistsLoading, playlistsError, playPlaylist, session } = useWmp();
   const cols = useColumnWidths('playlists', 2);
   const headRef = useRef<HTMLDivElement>(null);
   return (
     <div className="listwrap">
       <ResizableHead headRef={headRef} className="pl-cols" widths={cols} cols={[{ label: 'Playlist' }, { label: 'Items' }]} />
       {playlistsLoading && <div className="empty">Loading playlists…</div>}
-      {!playlistsLoading && playlists.length === 0 && <div className="empty">No playlists on the server.</div>}
+      {!playlistsLoading && playlistsError && <div className="empty">Playlist load failed: {playlistsError}</div>}
+      {!playlistsLoading && !playlistsError && playlists.length === 0 && (
+        <div className="empty">
+          No playlists on the server for this account{session?.username ? ` (${session.username})` : ''}.
+          {session?.provider === 'jellyfin' && (
+            <div className="empty-sub">Jellyfin shows each user only the playlists they own.</div>
+          )}
+        </div>
+      )}
       <div
         className="listbody simple"
         onScroll={(e) => {
@@ -1051,7 +1060,6 @@ export default function App() {
     // after restoring a session on reload, fetch library if not loaded
     if (session && tracks.length === 0 && !loading) {
       void useWmp.getState().loadLibrary();
-      void useWmp.getState().loadPlaylists();
     }
   }, [session]);
 

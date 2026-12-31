@@ -189,6 +189,43 @@ export async function saveLibrary(serverKey: string, tracks: WmpMedia[]): Promis
   await txDone(tx);
 }
 
+export interface PlaylistCacheRecord {
+  key: 'playlists';
+  serverKey: string;
+  savedAt: number;
+  playlists: { id: string; name: string; itemCount?: number }[];
+}
+
+/** Caches the server playlist list so the Playlists view works offline. */
+export async function savePlaylistsCache(
+  serverKey: string,
+  playlists: { id: string; name: string; itemCount?: number }[],
+): Promise<void> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(META, 'readwrite');
+    const rec: PlaylistCacheRecord = { key: 'playlists', serverKey, savedAt: Date.now(), playlists };
+    tx.objectStore(META).put(rec);
+    await txDone(tx);
+  } catch {
+    /* best effort */
+  }
+}
+
+export async function loadPlaylistsCache(
+  serverKey: string,
+): Promise<{ playlists: { id: string; name: string; itemCount?: number }[]; savedAt: number } | null> {
+  try {
+    const db = await openDb();
+    const tx = db.transaction(META, 'readonly');
+    const rec = (await reqP(tx.objectStore(META).get('playlists'))) as PlaylistCacheRecord | undefined;
+    if (!rec || rec.serverKey !== serverKey || !rec.playlists?.length) return null;
+    return { playlists: rec.playlists, savedAt: rec.savedAt };
+  } catch {
+    return null;
+  }
+}
+
 /** Reads the cached library. Returns null when the cache is empty or belongs to another server. */
 export async function loadLibrary(serverKey: string): Promise<{ tracks: WmpMedia[]; savedAt: number } | null> {
   try {

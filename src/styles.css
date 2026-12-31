@@ -215,6 +215,7 @@ button { font-family: inherit; cursor: pointer; }
 .dialog-foot { display: flex; align-items: center; gap: 8px; padding: 8px 16px 12px; }
 .dialog-spacer { flex: 1 1 auto; }
 .danger-text { color: #ffb4a8; }
+.empty-sub { margin-top: 6px; font-size: 11px; color: var(--dim); }
 .provider-tabs { display: flex; gap: 6px; }
 .ptab { flex: 1 1 0; height: 28px; border: 1px solid #2a5f8f; border-radius: 3px; background: #0d2137; color: #a9c6e0; font-size: 12px; cursor: pointer; }
 .ptab.active { background: #2a6fb0; color: #fff; border-color: #5fa8e0; }
