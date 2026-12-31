@@ -1,69 +1,92 @@
-# Replay 12 (WMP12 cleanroom web player)
+# Replay 12
 
-Windows Media Player 12 look and object model on the web, backed by the user's own
-Jellyfin or Plex server. No WMP binaries are used at runtime. Store name is
-**Replay 12** (Android package `au.com.tekonline.replay12`); see
-`docs/projects/replay12-play-store-release-20261230.md` in the IT workspace for the
-Google Play release runbook.
+**The classic desktop media player experience, rebuilt for Android, iOS and the web — for your own Jellyfin or Plex music library.**
 
-## Run
+Replay 12 brings back the dense, fast, blue-chrome media player layout people actually grew up with: a library tree, a full-width song table with sortable columns, artist and album index views, a Now Playing screen with a queue, and the familiar transport bar. Only now it runs on your phone, tablet and browser, backed by your own media server, with a clean-room codebase.
 
-```powershell
-cd "C:\Users\jcian\OneDrive\Desktop\IT\WMP reverse engineered"
-npm install        # first time only
-npm run dev        # http://127.0.0.1:5173
+![Replay 12](assets/play/feature-graphic-1024x500.png)
+
+> **Status:** pre-release. Android release build is ready for Google Play internal testing; iOS installs on device from CI builds. App store submission is in progress.
+
+## Why Replay 12
+
+Modern music apps hide your library behind recommendations, streaming tabs and giant album covers. Replay 12 does the opposite:
+
+- **Your library, your server** — connects to your Jellyfin or Plex server. No Replay 12 account, no cloud, no telemetry, nothing sold.
+- **Classic desktop layout** — the compact list density, letter-grouped album tiles, artist pages with track tables, and a transport that is always there.
+- **Instant start** — the library is cached on the device (IndexedDB); a warm start shows 7,000 tracks in about 0.3 seconds, even offline.
+- **Close to real-time** — Jellyfin WebSocket `LibraryChanged` events refresh the library within seconds; a two-minute freshness check covers Plex and dropped sockets.
+- **Made to be touched** — responsive phone layout, notch / Dynamic Island safe areas, keyboard-aware dialogs, double-tap to play like double-click did.
+- **Private by design** — server tokens live in the iOS Keychain / Android EncryptedSharedPreferences, passwords are never stored, and adaptive logging strips URLs of tokens.
+- **Clean-room** — no Microsoft binaries, DLLs, resources or artwork. Behaviours and layout were reimplemented from published documentation and a written model spec.
+
+## What works today
+
+- **Library views:** Songs (virtualised list, ~24 px rows), Artist index and artist pages, Album tiles (letter-grouped), Genres, Playlists.
+- **Playback:** play / pause / stop / previous / next, seek slider, volume, mute, shuffle, repeat (loop), auto-rewind, queue with drag-to-add, save list as a server playlist, delete track (with confirm).
+- **Columns:** drag header dividers to resize; widths are remembered per table; right-click a divider to reset.
+- **Servers:** Jellyfin (username + password) and Plex (Sign in with Plex PIN flow or server URL + token).
+- **Cache + sync:** device library cache keyed by account (not by URL, so switching between LAN and VPN addresses keeps the cache), cached playlists, manual refresh button, 2-minute freshness tick, Jellyfin WebSocket updates.
+- **Secure session storage:** iOS Keychain / Android EncryptedSharedPreferences; web falls back to localStorage.
+- **Platforms:** Android (Capacitor 8, release AAB signed), iOS (Capacitor 8, CI-built unsigned IPA for Sideloadly / TestFlight later), web (Vite dev/preview).
+
+## Roadmap
+
+- [ ] Google Play internal testing, then production listing
+- [ ] Apple Developer Program, TestFlight, App Store submission
+- [ ] Android background playback + lock-screen media controls
+- [ ] Plex path verified against a live Plex server (library, streaming, playlists, delete)
+- [ ] Playlist editing and smart playlists
+- [ ] Star ratings mapped to the server
+- [ ] Public privacy policy page for store listings
+
+## Architecture
+
+| Area | Where |
+|---|---|
+| UI (React 19 + TS) | `src/App.tsx`, `src/styles.css` |
+| Player store + single `HTMLAudioElement` | `src/wmp/player.ts`, `src/wmp/model.ts` |
+| Server adapters (Jellyfin / Plex) | `src/jellyfin/client.ts`, `src/plex/client.ts`, `src/backend/` |
+| Jellyfin WebSocket events | `src/backend/realtime.ts` |
+| Device cache (IndexedDB) | `src/jellyfin/libraryDb.ts` |
+| Secure session storage | `src/storage/sessionStore.ts` |
+| Resizable columns + persisted UI state | `src/ui/columns.ts`, `src/ui/uiState.ts` |
+| Optional remote logging | `src/logging/logger.ts`, `tools/log-sink.py` |
+| Android / iOS shells | `android/`, `ios/`, `capacitor.config.ts` |
+
+## Build and run
+
+Requirements: Node 22+, Java 21 and the Android SDK for Android builds; iOS builds run in GitHub Actions (`macos-latest`) — see `.github/workflows/ios-ipa.yml`.
+
+```bash
+npm install
+npm run dev              # http://127.0.0.1:5173
+npm run build            # production web bundle -> dist/
+npm run android:sync     # build + sync Capacitor Android project
+npm run android:aab      # signed release bundle (needs android/keystore.properties)
 ```
 
-Dev auto-login: `.env.local` (gitignored) holds `VITE_WMP_DEV_SERVER`, `VITE_WMP_DEV_USER`
-and `VITE_WMP_DEV_PASS`. Without it, the app shows a login screen (Jellyfin server,
-username, password). The account is the dedicated Jellyfin user `wmpweb`
-(non-admin, playback + download + content deletion).
+Optional environment (`.env.local`, never committed):
 
-Production build: `npm run build` → `dist/`.
+- `VITE_WMP_DEV_SERVER`, `VITE_WMP_DEV_USER`, `VITE_WMP_DEV_PASS` — dev auto-login.
+- `VITE_LOG_ENDPOINT` — POST JSON log batches to a sink (see `tools/log-sink.py`). Off by default.
 
-## What works (v0.1, verified 2026-12-23)
+iOS: push to `master` (or run the `iOS unsigned IPA` workflow manually), download the artifact, then sign and install on a device with Sideloadly using your own Apple ID (free account = 7-day builds; Apple Developer Program for TestFlight and the App Store).
 
-- Library: 6,931 songs loaded from Jellyfin in pages (500/page, 4 pages in parallel),
-  cached in IndexedDB so later loads are instant.
-- Views: Songs (virtualised list, ~24 px rows), Artist / Album / Genre (double-click to
-  scope), Playlists, Now playing (art + queue).
-- Sortable columns (Title, Length, Artist, Album, Genre, Year, Plays), search box filters
-  title/artist/album/genre.
-- Playback via `<audio>` + `?static=true` Jellyfin stream URL (Range/206, seek works).
-- Transport: play/pause, stop, prev, next, shuffle, repeat off/all/one, seek slider,
-  volume, mute, delete current.
-- Delete: right-click a song row or use the trash button in the transport; confirms first,
-  then `DELETE /Items/{id}` (hard delete on the server share).
-- WMP model types: `WMPPlayState` (13 values), `WMPOpenState` (22), WMP attribute names
-  (`WM/AlbumTitle`, `Author`, `WM/Genre`, `PlayCount`, …).
+## Privacy
 
-## Layout
+Replay 12 talks only to the server URL you enter. There is no Replay 12 backend, no analytics, no tracking. Server credentials are stored in the platform secure store; passwords are not kept. Remote logging is opt-in (endpoint configured at build or runtime) and redacts tokens from URLs.
 
-| File | Purpose |
-|---|---|
-| `src/wmp/model.ts` | WMP enums, `WmpMedia`, `getItemInfo`, `formatDuration`, sorting |
-| `src/wmp/player.ts` | Zustand store + single `HTMLAudioElement`, state machine, queue |
-| `src/jellyfin/client.ts` | Jellyfin REST: login, paged `getAllAudio`, playlists, delete |
-| `src/jellyfin/cache.ts` | IndexedDB key/value snapshot cache (legacy) |
-| `src/jellyfin/libraryDb.ts` | Local library DB: IndexedDB stores `tracks` / `albums` / `artists` / `meta` + indexes (warm load ~100 ms for 6925 tracks) |
-| `src/App.tsx` | Login, title bar, sidebar, virtualised lists, Now Playing, transport |
-| `src/styles.css` | WMP12-style dark blue chrome + white library list |
+## Support
 
-## Known limits (v0.1)
+Replay 12 is free and open source, built in spare time. If you want to help get it onto the app stores:
 
-- No tag editing (Jellyfin API has none). Ratings are the 0–100 attribute; Jellyfin only
-  stores a favourite bool — app-side ratings not implemented yet.
-- Jellyfin playlists exist but are mostly empty (10 of 12 return 0 items); "play playlist"
-  still loads whatever items they have.
-- Delete is a hard delete (no trash) and the browser tab must stay open to see it.
-- WMA/WMV need Jellyfin transcoding (drop `static=true`); only `?static=true` is used today.
-- No lyrics, visualisations, gapless, or drag-and-drop playlist editing yet.
+[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](KOFI_LINK_PLACEHOLDER)
 
-## v0.2 (2026-12-23)
+## Disclaimer
 
-- Album view: letter-grouped tile grid (96 px art, album + artist) with the WMP12 header row
-  `Album | Album artist | Genre | Release year | Count | Length | Rating`.
-- Artist view: artist index → artist page with album groups (art, title, artist, genre, year) and
-  the WMP12 track table `# | Title | Length | Rating | Contributing artist | Composer | Size | Parental rating`.
-- Settings modes renamed to the wmp.dll names: `shuffle`, `loop`, `autoRewind`, `showFrame`.
-- Spec / captures: `docs/research/wmp12-reverse/ui/`.
+Replay 12 is an independent, clean-room project. It is not affiliated with, endorsed by, or sponsored by Microsoft, Plex, or Jellyfin. No Microsoft code, resources or artwork are included. All product names and trademarks belong to their owners.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

@@ -1,10 +1,11 @@
 /**
  * Remote-readable app logging.
  *
- * Entries go to the console and to a ring buffer. Batches are POSTed as JSONL
- * to a small log sink (ubuntuserver over Tailscale: 100.89.58.49:8787) so the
- * log can be read from the PC while testing on a phone. Tokens and API keys are
- * stripped from URLs before they are logged.
+ * Entries go to the console and to a ring buffer. Batches are POSTed as JSON
+ * to an optional log sink configured at build time (`VITE_LOG_ENDPOINT`) or
+ * at runtime (`localStorage['replay12.logEndpoint']`). With no endpoint set the
+ * app logs to the console only. Tokens and API keys are stripped from URLs
+ * before they are logged.
  */
 
 export type LogLevel = 'info' | 'warn' | 'error';
@@ -16,7 +17,6 @@ export interface LogEntry {
   data?: Record<string, unknown>;
 }
 
-const DEFAULT_ENDPOINT = 'http://100.89.58.49:8787/log';
 const ENDPOINT_STORAGE_KEY = 'replay12.logEndpoint';
 const MAX_BUFFER = 400;
 const FLUSH_MS = 4000;
@@ -34,7 +34,7 @@ function endpoint(): string | null {
     /* ignore */
   }
   const env = import.meta.env.VITE_LOG_ENDPOINT as string | undefined;
-  return env || DEFAULT_ENDPOINT;
+  return env || '';
 }
 
 function deviceId(): string {

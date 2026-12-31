@@ -29,6 +29,8 @@ jobs:
       - run: npm ci
 
       - run: npm run build
+        env:
+          VITE_LOG_ENDPOINT: ${{ secrets.VITE_LOG_ENDPOINT }}
 
       - run: npx cap sync ios
 

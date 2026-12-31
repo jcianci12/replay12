@@ -1050,7 +1050,7 @@ export default function App() {
     if (didAutoLogin.current || session) return;
     const devUser = import.meta.env.VITE_WMP_DEV_USER as string | undefined;
     const devPass = import.meta.env.VITE_WMP_DEV_PASS as string | undefined;
-    const devServer = (import.meta.env.VITE_WMP_DEV_SERVER as string | undefined) || 'http://192.168.6.116:8096';
+    const devServer = (import.meta.env.VITE_WMP_DEV_SERVER as string | undefined) || '';
     if (devUser && devPass) {
       didAutoLogin.current = true;
       void login(devServer, devUser, devPass);
