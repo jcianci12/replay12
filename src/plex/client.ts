@@ -235,6 +235,7 @@ interface PlexTrack {
   viewCount?: number;
   userRating?: number;
   Genre?: { tag?: string }[];
+  Composer?: { tag?: string }[];
   Media?: { Part?: { key?: string; size?: number; file?: string }[] }[];
 }
 
@@ -266,6 +267,7 @@ function mapTrack(session: Session, it: PlexTrack): WmpMedia {
       [A.duration]: String(durationMs),
       [A.playCount]: String(it.viewCount ?? 0),
       [A.userRating]: it.userRating != null ? String(Math.round(it.userRating * 10)) : '0',
+      Composer: Array.isArray(it.Composer) ? it.Composer.map((c) => c?.tag).filter(Boolean).join(', ') : '',
       Size: part?.size != null ? String(part.size) : '',
     },
   };

@@ -231,6 +231,10 @@ button { font-family: inherit; cursor: pointer; }
 .dialog-spacer { flex: 1 1 auto; }
 .danger-text { color: #ffb4a8; }
 .empty-sub { margin-top: 6px; font-size: 11px; color: var(--dim); }
+.search-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12px; color: #1a3a56; background: #eef5fb; border-bottom: 1px solid #c8d8e8; }
+.search-link { border: 0; background: transparent; padding: 0; color: #1f5fa8; text-decoration: underline; font-size: 12px; cursor: pointer; }
+.search-link:hover { color: #0d3f78; }
+.search-summary .dot { color: var(--dim); }
 
 /* ---------- phone / narrow layout (portrait) ---------- */
 @media (max-width: 760px) {

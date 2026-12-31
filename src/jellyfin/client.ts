@@ -121,6 +121,7 @@ function mapItem(session: Session, it: any): WmpMedia {
       [A.duration]: String(Math.round(ticks / 10000)),
       [A.playCount]: it.UserData?.PlayCount != null ? String(it.UserData.PlayCount) : '0',
       [A.userRating]: it.UserData?.IsFavorite ? '100' : '0',
+      Composer: Array.isArray(it.Composers) ? it.Composers.filter(Boolean).join(', ') : '',
       Size: it.MediaSources?.[0]?.Size != null ? String(it.MediaSources[0].Size) : '',
     },
   };

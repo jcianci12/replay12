@@ -7,6 +7,7 @@ import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
 import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
 import { ColumnWidths, useColumnWidths } from './ui/columns';
+import { matchesMediaSearch, matchesSearch } from './wmp/search';
 
 /* ---------- helpers ---------- */
 
@@ -33,11 +34,7 @@ function useFilteredTracks(): WmpMedia[] {
     if (scope.kind === 'album') list = list.filter((t) => albumKey(t) === scope.value);
     if (scope.kind === 'genre') list = list.filter((t) => getItemInfo(t, A.genre) === scope.value);
     if (q) {
-      list = list.filter((t) =>
-        `${t.name} ${getItemInfo(t, A.author)} ${getItemInfo(t, A.albumTitle)} ${getItemInfo(t, A.albumArtist)} ${getItemInfo(t, A.genre)}`
-          .toLowerCase()
-          .includes(q),
-      );
+      list = list.filter((t) => matchesMediaSearch(t, search));
     }
     const arr = [...list];
     arr.sort((a, b) => {
@@ -329,6 +326,21 @@ function ConnectDialog() {
 
 function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
   const { view, setView, search, setSearch, loading, loadedCount, totalCount, loadPlaylists, refreshLibrary } = useWmp();
+  const searchRef = useRef<HTMLInputElement>(null);
+  // WMP12: Ctrl+E jumps into the search box (library view only; no search in Now Playing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        if (side === 'library') {
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [side]);
   return (
     <div className="titlebar">
       <div className="navbtns">
@@ -345,12 +357,16 @@ function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
         <button className={view !== 'nowplaying' ? 'tab active' : 'tab'} onClick={() => setView('songs')}>Library</button>
         <button className={view === 'nowplaying' ? 'tab active' : 'tab'} onClick={() => setView('nowplaying')}>Now playing</button>
       </div>
-      <input
-        className="search"
-        placeholder="Search library"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+      {side === 'library' && (
+        <input
+          ref={searchRef}
+          className="search"
+          placeholder="Search library"
+          title="Search the current view (Ctrl+E). Try artist:Dylan, rating:4 OR rating:5, genre:Rock"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      )}
       <button className="btn-small" onClick={() => void refreshLibrary()} title="Refresh library from server">↻</button>
       <button className="btn-small" onClick={() => void loadPlaylists()} title="Reload playlists">⟳</button>
     </div>
@@ -405,15 +421,40 @@ function Sidebar() {
 /* ---------- songs list ---------- */
 
 function SongsView() {
-  const { sortKey, sortDir, setSort, playTrack, requestDelete, current, loading } = useWmp();
+  const { sortKey, sortDir, setSort, playTrack, requestDelete, current, loading, tracks, search, setView } = useWmp();
   const list = useFilteredTracks();
   const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
   const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
   const cols = useColumnWidths('songs', 7);
   const headRef = useRef<HTMLDivElement>(null);
+  const q = search.trim();
+  // WMP12 "Matches in your library for 'X'" counts, across the whole library.
+  const stats = useMemo(() => {
+    if (!q) return null;
+    const matched = tracks.filter((t) => matchesMediaSearch(t, q));
+    const artists = new Set<string>();
+    const albums = new Set<string>();
+    for (const t of matched) {
+      const a = getItemInfo(t, A.author);
+      if (a) artists.add(a);
+      const al = albumKey(t);
+      if (al !== '|') albums.add(al);
+    }
+    return { artists: artists.size, albums: albums.size, songs: matched.length };
+  }, [tracks, q]);
   // keep VirtualList mount stable across data swaps
   return (
     <div className="listwrap">
+      {stats && (
+        <div className="search-summary">
+          Matches in your library for '<b>{q}</b>'
+          <button type="button" className="search-link" onClick={() => setView('artists')}>{stats.artists} {stats.artists === 1 ? 'Artist' : 'Artists'}</button>
+          <span className="dot">·</span>
+          <button type="button" className="search-link" onClick={() => setView('albums')}>{stats.albums} {stats.albums === 1 ? 'Album' : 'Albums'}</button>
+          <span className="dot">·</span>
+          <button type="button" className="search-link" onClick={() => setView('songs')}>{stats.songs} {stats.songs === 1 ? 'Song' : 'Songs'}</button>
+        </div>
+      )}
       <ResizableHead
         headRef={headRef}
         className="songs-cols"
@@ -511,10 +552,12 @@ function useAlbumGroups(): AlbumGroup[] {
 function AlbumGrid() {
   const { playTrack, search } = useWmp();
   const albums = useAlbumGroups();
-  const q = search.trim().toLowerCase();
+  const q = search.trim();
   const groups = useMemo(() => {
     const visible = q
-      ? albums.filter((a) => `${a.title} ${a.artist} ${a.year} ${a.genre}`.toLowerCase().includes(q))
+      ? albums.filter((a) =>
+          matchesSearch({ title: a.title, album: a.title, artist: a.artist, albumartist: a.artist, genre: a.genre, year: a.year }, q),
+        )
       : albums;
     const m = new Map<string, AlbumGroup[]>();
     for (const a of visible) {
@@ -575,9 +618,9 @@ function ArtistIndex() {
     }).catch((e) => console.error('[wmp] artist index query failed', e));
     return () => { active = false; };
   }, [tracks]);
-  const q = search.trim().toLowerCase();
+  const q = search.trim();
   const visible = useMemo(
-    () => (q ? artists.filter((a) => a.name.toLowerCase().includes(q)) : artists),
+    () => (q ? artists.filter((a) => matchesSearch({ title: a.name, artist: a.name }, q)) : artists),
     [artists, q],
   );
 
@@ -638,16 +681,12 @@ function ArtistPage({ artist }: { artist: string }) {
 
   const cols = useColumnWidths('artistTracks', 8);
   const headRef = useRef<HTMLDivElement>(null);
-  const q = search.trim().toLowerCase();
+  const q = search.trim();
   const visibleAlbums = q
     ? albums
         .map((al) => ({
           ...al,
-          tracks: al.tracks.filter((t) =>
-            `${t.name} ${getItemInfo(t, A.author)} ${getItemInfo(t, A.albumTitle)} ${getItemInfo(t, A.genre)}`
-              .toLowerCase()
-              .includes(q),
-          ),
+          tracks: al.tracks.filter((t) => matchesMediaSearch(t, q)),
         }))
         .filter((al) => al.tracks.length)
     : albums;
@@ -734,8 +773,8 @@ function GenreList() {
   }, [tracks]);
   const cols = useColumnWidths('genres', 3);
   const headRef = useRef<HTMLDivElement>(null);
-  const q = search.trim().toLowerCase();
-  const visible = q ? genres.filter(([name]) => name.toLowerCase().includes(q)) : genres;
+  const q = search.trim();
+  const visible = q ? genres.filter(([name]) => matchesSearch({ title: name, genre: name }, q)) : genres;
   return (
     <div className="listwrap">
       <ResizableHead
@@ -778,8 +817,8 @@ function PlaylistsView() {
   const { playlists, playlistsLoading, playlistsError, playPlaylist, session, search } = useWmp();
   const cols = useColumnWidths('playlists', 2);
   const headRef = useRef<HTMLDivElement>(null);
-  const q = search.trim().toLowerCase();
-  const visible = q ? playlists.filter((p) => p.name.toLowerCase().includes(q)) : playlists;
+  const q = search.trim();
+  const visible = q ? playlists.filter((p) => matchesSearch({ title: p.name }, q)) : playlists;
   return (
     <div className="listwrap">
       <ResizableHead headRef={headRef} className="pl-cols" widths={cols} cols={[{ label: 'Playlist' }, { label: 'Items' }]} />
