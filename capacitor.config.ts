@@ -21,6 +21,14 @@ const config: CapacitorConfig = {
       resize: 'body',
       resizeOnFullScreen: true,
     },
+    CapacitorUpdater: {
+      // Manual OTA mode: the app checks our own manifest and stages bundles
+      // itself (src/updates/liveUpdate.ts). No Capgo cloud, no stats.
+      autoUpdate: false,
+      statsUrl: '',
+      // Dev bundle endpoint is plain http on the Tailscale network.
+      httpsOnly: false,
+    },
   },
   android: {
     allowMixedContent: true,

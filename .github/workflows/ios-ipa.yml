@@ -31,6 +31,7 @@ jobs:
       - run: npm run build
         env:
           VITE_LOG_ENDPOINT: ${{ secrets.VITE_LOG_ENDPOINT }}
+          VITE_LIVE_UPDATE_URL: ${{ secrets.VITE_LIVE_UPDATE_URL }}
 
       - run: npx cap sync ios
 

@@ -13,7 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "8787"))
 LOG_DIR = os.environ.get("LOG_DIR", "/home/jon/replay12-logs")
+BUNDLE_DIR = os.environ.get("BUNDLE_DIR", "/home/jon/replay12-bundles")
 os.makedirs(LOG_DIR, exist_ok=True)
+os.makedirs(BUNDLE_DIR, exist_ok=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -35,10 +37,35 @@ class Handler(BaseHTTPRequestHandler):
         self._send(204)
 
     def do_GET(self):
-        if self.path.startswith("/health"):
+        path = self.path.split("?", 1)[0]
+        if path.startswith("/health"):
             self._send(200, b'{"ok":true}')
-        else:
-            self._send(404, b'{"error":"not found"}')
+            return
+        if path.startswith("/bundle/"):
+            name = os.path.basename(path)
+            if not (name == "latest.json" or name.endswith(".zip")):
+                self._send(404, b'{"error":"not found"}')
+                return
+            fp = os.path.join(BUNDLE_DIR, name)
+            if not os.path.isfile(fp):
+                self._send(404, b'{"error":"bundle not found"}')
+                return
+            ctype = "application/json" if name.endswith(".json") else "application/zip"
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except Exception as e:  # noqa: BLE001
+                self._send(500, json.dumps({"error": str(e)}).encode())
+                return
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self._send(404, b'{"error":"not found"}')
 
     def do_POST(self):
         if not self.path.startswith("/log"):
