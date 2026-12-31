@@ -15,6 +15,12 @@ const config: CapacitorConfig = {
       // Native HTTP for fetch/XHR: no CORS restrictions against user servers.
       enabled: true,
     },
+    Keyboard: {
+      // Shrink the WebView when the iOS keyboard opens so the Connect dialog
+      // stays centred and its inputs/buttons are not covered.
+      resize: 'body',
+      resizeOnFullScreen: true,
+    },
   },
   android: {
     allowMixedContent: true,

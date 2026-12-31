@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { initAudioEvents, useWmp } from './wmp/player';
 import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
@@ -1062,6 +1063,14 @@ export default function App() {
       void useWmp.getState().loadLibrary();
     }
   }, [session]);
+
+  // Status bar text colour follows the chrome behind the notch: dark text over
+  // the light library title bar, light text over the dark Now Playing screen.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const dark = view === 'nowplaying';
+    void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {});
+  }, [view]);
 
   // Near-realtime fallback for Plex and dropped WebSockets: check the cache age
   // every minute while the app is visible, and immediately on returning to foreground.
