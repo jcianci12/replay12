@@ -32,6 +32,10 @@ button { font-family: inherit; cursor: pointer; }
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
 }
 
 /* ---------- title bar ---------- */
@@ -216,6 +220,40 @@ button { font-family: inherit; cursor: pointer; }
 .dialog-spacer { flex: 1 1 auto; }
 .danger-text { color: #ffb4a8; }
 .empty-sub { margin-top: 6px; font-size: 11px; color: var(--dim); }
+
+/* ---------- phone / narrow layout (portrait) ---------- */
+@media (max-width: 760px) {
+  .titlebar { height: auto; min-height: 34px; flex: 0 0 auto; flex-wrap: wrap; gap: 4px; padding: 4px 6px; }
+  .navbtns, .crumb { display: none; }
+  .tabs { margin-left: 0; gap: 4px; }
+  .tab { padding: 4px 8px; white-space: nowrap; }
+  .search { width: auto; flex: 1 1 80px; min-width: 60px; margin-left: 4px; }
+  .main { flex-direction: column; }
+  .sidebar { width: auto; flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 6px; border-right: 0; border-bottom: 1px solid #c8d8e8; overflow: visible; }
+  .sidegroup { display: none; }
+  .sidebar .nav { width: auto; padding: 5px 8px; gap: 5px; }
+  .sidebar .subnav { display: contents; }
+  .sidebar .disconnect { margin-top: 0; }
+  .content { flex: 1 1 auto; min-height: 0; }
+  .rightpane { display: none; }
+  .row { touch-action: manipulation; }
+  .transport { flex: 0 0 auto; height: auto; flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .tr-now { width: auto; flex: 1 1 100%; }
+  .tr-art { width: 32px; height: 32px; flex-basis: 32px; }
+  .tr-center { flex: 1 1 100%; }
+  .tr-buttons { gap: 4px; }
+  .tr-right { width: auto; flex: 1 1 100%; justify-content: flex-start; }
+  .slider.vol { width: 70px; }
+  .np { flex-direction: column; overflow-y: auto; }
+  .np-artcol { width: auto; flex: 0 0 auto; padding: 14px 12px; }
+  .np-art { width: 180px; height: 180px; }
+  .np-progress, .np-times { width: 200px; }
+  .np-queue { border-left: 0; border-top: 1px solid #1d3a55; min-height: 200px; }
+  .np-queue-body { flex: 1 1 auto; min-height: 200px; }
+  .listhead { padding: 0 4px; }
+  .row { padding: 0 4px; }
+  .songs-cols, .group-cols, .pl-cols, .album-cols-head, .artist-cols { column-gap: 4px; }
+}
 .provider-tabs { display: flex; gap: 6px; }
 .ptab { flex: 1 1 0; height: 28px; border: 1px solid #2a5f8f; border-radius: 3px; background: #0d2137; color: #a9c6e0; font-size: 12px; cursor: pointer; }
 .ptab.active { background: #2a6fb0; color: #fff; border-color: #5fa8e0; }
