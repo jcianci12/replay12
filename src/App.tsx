@@ -509,11 +509,15 @@ function useAlbumGroups(): AlbumGroup[] {
 
 /** Album view: letter-grouped tile grid (WMP12 `Library > Music > Album`). */
 function AlbumGrid() {
-  const { playTrack } = useWmp();
+  const { playTrack, search } = useWmp();
   const albums = useAlbumGroups();
+  const q = search.trim().toLowerCase();
   const groups = useMemo(() => {
+    const visible = q
+      ? albums.filter((a) => `${a.title} ${a.artist} ${a.year} ${a.genre}`.toLowerCase().includes(q))
+      : albums;
     const m = new Map<string, AlbumGroup[]>();
-    for (const a of albums) {
+    for (const a of visible) {
       const ch = a.title.trim().charAt(0).toUpperCase();
       const letter = /[A-Z]/.test(ch) ? ch : 'Other';
       const arr = m.get(letter) ?? [];
@@ -523,7 +527,7 @@ function AlbumGrid() {
     return [...m.entries()].sort((x, y) =>
       x[0] === 'Other' ? 1 : y[0] === 'Other' ? -1 : x[0].localeCompare(y[0]),
     );
-  }, [albums]);
+  }, [albums, q]);
 
   return (
     <div className="listwrap">
@@ -562,7 +566,7 @@ function AlbumGrid() {
 
 /** Artist list (`Library > Music > Artist`). Double-click opens the artist page. */
 function ArtistIndex() {
-  const { tracks, setScope } = useWmp();
+  const { tracks, setScope, search } = useWmp();
   const [artists, setArtists] = useState<{ name: string; albumCount: number; trackCount: number }[]>([]);
   useEffect(() => {
     let active = true;
@@ -571,6 +575,11 @@ function ArtistIndex() {
     }).catch((e) => console.error('[wmp] artist index query failed', e));
     return () => { active = false; };
   }, [tracks]);
+  const q = search.trim().toLowerCase();
+  const visible = useMemo(
+    () => (q ? artists.filter((a) => a.name.toLowerCase().includes(q)) : artists),
+    [artists, q],
+  );
 
   const cols = useColumnWidths('artists', 3);
   const headRef = useRef<HTMLDivElement>(null);
@@ -583,7 +592,7 @@ function ArtistIndex() {
         cols={[{ label: 'Artist' }, { label: 'Albums', num: true }, { label: 'Tracks', num: true }]}
       />
       <VirtualList
-        count={artists.length}
+        count={visible.length}
         rowHeight={24}
         className="listbody"
         contentMinWidth={cols.totalWidth}
@@ -591,7 +600,7 @@ function ArtistIndex() {
           if (headRef.current) headRef.current.scrollLeft = x;
         }}
         render={(i) => {
-          const a = artists[i];
+          const a = visible[i];
           return (
             <div
               className="group-cols row"
@@ -612,7 +621,7 @@ function ArtistIndex() {
 
 /** Artist page (`Library > Music > Artist > <name>`): album groups + track table (WMP12). */
 function ArtistPage({ artist }: { artist: string }) {
-  const { tracks, playTrack, setScope, current } = useWmp();
+  const { tracks, playTrack, setScope, current, search } = useWmp();
   const [albums, setAlbums] = useState<AlbumGroup[]>([]);
   useEffect(() => {
     let active = true;
@@ -629,6 +638,19 @@ function ArtistPage({ artist }: { artist: string }) {
 
   const cols = useColumnWidths('artistTracks', 8);
   const headRef = useRef<HTMLDivElement>(null);
+  const q = search.trim().toLowerCase();
+  const visibleAlbums = q
+    ? albums
+        .map((al) => ({
+          ...al,
+          tracks: al.tracks.filter((t) =>
+            `${t.name} ${getItemInfo(t, A.author)} ${getItemInfo(t, A.albumTitle)} ${getItemInfo(t, A.genre)}`
+              .toLowerCase()
+              .includes(q),
+          ),
+        }))
+        .filter((al) => al.tracks.length)
+    : albums;
   return (
     <div className="listwrap">
       <div className="scopebar">
@@ -656,7 +678,8 @@ function ArtistPage({ artist }: { artist: string }) {
           if (headRef.current) headRef.current.scrollLeft = (e.target as HTMLDivElement).scrollLeft;
         }}
       >
-        {albums.map((al) => (
+        {visibleAlbums.length === 0 && q && <div className="empty">No tracks match.</div>}
+        {visibleAlbums.map((al) => (
           <div key={al.key}>
             <div className="artist-group">
               <div className="artist-art">{al.art ? <img src={al.art} alt="" loading="lazy" /> : <span>♪</span>}</div>
@@ -694,7 +717,7 @@ function ArtistPage({ artist }: { artist: string }) {
 }
 
 function GenreList() {
-  const { tracks, setScope } = useWmp();
+  const { tracks, setScope, search } = useWmp();
   const [genres, setGenres] = useState<[string, number][]>([]);
   useEffect(() => {
     let active = true;
@@ -711,6 +734,8 @@ function GenreList() {
   }, [tracks]);
   const cols = useColumnWidths('genres', 3);
   const headRef = useRef<HTMLDivElement>(null);
+  const q = search.trim().toLowerCase();
+  const visible = q ? genres.filter(([name]) => name.toLowerCase().includes(q)) : genres;
   return (
     <div className="listwrap">
       <ResizableHead
@@ -720,7 +745,7 @@ function GenreList() {
         cols={[{ label: 'Genre' }, { label: '' }, { label: 'Tracks', num: true }]}
       />
       <VirtualList
-        count={genres.length}
+        count={visible.length}
         rowHeight={24}
         className="listbody"
         contentMinWidth={cols.totalWidth}
@@ -728,7 +753,7 @@ function GenreList() {
           if (headRef.current) headRef.current.scrollLeft = x;
         }}
         render={(i) => {
-          const [name, count] = genres[i];
+          const [name, count] = visible[i];
           return (
             <div
               className="group-cols row"
@@ -750,9 +775,11 @@ function GenreList() {
 /* ---------- playlists ---------- */
 
 function PlaylistsView() {
-  const { playlists, playlistsLoading, playlistsError, playPlaylist, session } = useWmp();
+  const { playlists, playlistsLoading, playlistsError, playPlaylist, session, search } = useWmp();
   const cols = useColumnWidths('playlists', 2);
   const headRef = useRef<HTMLDivElement>(null);
+  const q = search.trim().toLowerCase();
+  const visible = q ? playlists.filter((p) => p.name.toLowerCase().includes(q)) : playlists;
   return (
     <div className="listwrap">
       <ResizableHead headRef={headRef} className="pl-cols" widths={cols} cols={[{ label: 'Playlist' }, { label: 'Items' }]} />
@@ -772,7 +799,8 @@ function PlaylistsView() {
           if (headRef.current) headRef.current.scrollLeft = (e.target as HTMLDivElement).scrollLeft;
         }}
       >
-        {playlists.map((p) => (
+        {playlists.length > 0 && visible.length === 0 && <div className="empty">No playlists match.</div>}
+        {visible.map((p) => (
           <div
             key={p.id}
             className="pl-cols row"
