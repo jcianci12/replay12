@@ -1063,6 +1063,23 @@ export default function App() {
     }
   }, [session]);
 
+  // Near-realtime fallback for Plex and dropped WebSockets: check the cache age
+  // every minute while the app is visible, and immediately on returning to foreground.
+  useEffect(() => {
+    if (!session) return;
+    const tick = () => {
+      if (document.visibilityState === 'visible') void useWmp.getState().refreshIfStale();
+    };
+    const timer = window.setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('focus', tick);
+    };
+  }, [session]);
+
   const side: 'library' | 'nowplaying' = view === 'nowplaying' ? 'nowplaying' : 'library';
   return (
     <div className="app">

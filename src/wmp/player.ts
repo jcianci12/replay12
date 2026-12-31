@@ -6,6 +6,7 @@ import {
   savePlaylistsCache,
 } from '../jellyfin/libraryDb';
 import { clearSession, loadSession, saveSession } from '../storage/sessionStore';
+import { startRealtime, stopRealtime } from '../backend/realtime';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
 import { AudioSortKey, WMPPlayState, WmpMedia } from './model';
 import {
@@ -55,6 +56,8 @@ interface WmpState {
   /** Windows-style "Connect to media server" dialog visibility. */
   connectOpen: boolean;
 
+  /** Timestamp (ms) of the library snapshot currently on the device cache. */
+  librarySavedAt: number;
   restore: () => Promise<void>;
   login: (server: string, username: string, password: string) => Promise<void>;
   adoptSession: (session: Session) => Promise<void>;
@@ -63,6 +66,8 @@ interface WmpState {
   closeConnect: () => void;
   loadLibrary: () => Promise<void>;
   refreshLibrary: () => Promise<void>;
+  /** Background refresh when the cache is older than the freshness window. */
+  refreshIfStale: () => Promise<void>;
   loadPlaylists: () => Promise<void>;
   setView: (v: ViewMode) => void;
   setScope: (s: Scope) => void;
@@ -97,31 +102,63 @@ function cacheKey(session: Session): string {
   return `jellyfin:${session.userId || session.server}`;
 }
 
+/** Near-realtime freshness window for the device library cache. */
+const STALE_MS = 2 * 60 * 1000;
+let refreshInFlight: Promise<void> | null = null;
+
 /** Fetches the library from the server, saves it to IndexedDB and updates the store. */
 async function refreshLibraryFromServer(session: Session, hadCache: boolean): Promise<void> {
-  const t1 = performance.now();
-  try {
-    const tracks = await getAllAudio(session, (loaded, total, partial) => {
-      // With a cached library on screen, keep showing it while the refresh runs.
-      if (hadCache) useWmp.setState({ loadedCount: loaded, totalCount: total });
-      else useWmp.setState({ loadedCount: loaded, totalCount: total, tracks: partial });
-    });
-    const key = cacheKey(session);
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const t1 = performance.now();
+    const before = useWmp.getState().tracks.length;
     try {
-      await saveLibrary(key, tracks);
+      const tracks = await getAllAudio(session, (loaded, total, partial) => {
+        // With a cached library on screen, keep showing it while the refresh runs.
+        if (hadCache) useWmp.setState({ loadedCount: loaded, totalCount: total });
+        else useWmp.setState({ loadedCount: loaded, totalCount: total, tracks: partial });
+      });
+      const key = cacheKey(session);
+      try {
+        await saveLibrary(key, tracks);
+      } catch (e) {
+        console.warn('[replay12] could not save library cache', e);
+      }
+      useWmp.setState({
+        tracks,
+        loading: false,
+        loadedCount: tracks.length,
+        totalCount: tracks.length,
+        error: null,
+        librarySavedAt: Date.now(),
+      });
+      logInfo('library refresh saved', {
+        tracks: tracks.length,
+        delta: before ? tracks.length - before : undefined,
+        ms: Math.round(performance.now() - t1),
+      });
     } catch (e) {
-      console.warn('[replay12] could not save library cache', e);
+      logWarn('library refresh failed', { error: e instanceof Error ? e.message : String(e), hadCache });
+      // Offline with a cached library: stay quiet and keep the cache on screen.
+      useWmp.setState({
+        loading: false,
+        error: hadCache ? null : 'Library load failed: ' + (e instanceof Error ? e.message : String(e)),
+      });
+    } finally {
+      refreshInFlight = null;
     }
-    useWmp.setState({ tracks, loading: false, loadedCount: tracks.length, totalCount: tracks.length, error: null });
-    logInfo('library refresh saved', { tracks: tracks.length, ms: Math.round(performance.now() - t1) });
-  } catch (e) {
-    logWarn('library refresh failed', { error: e instanceof Error ? e.message : String(e), hadCache });
-    // Offline with a cached library: stay quiet and keep the cache on screen.
-    useWmp.setState({
-      loading: false,
-      error: hadCache ? null : 'Library load failed: ' + (e instanceof Error ? e.message : String(e)),
-    });
-  }
+  })();
+  return refreshInFlight;
+}
+
+/** Server-pushed LibraryChanged (Jellyfin WebSocket): refresh library + playlists. */
+function realtimeRefresh(): void {
+  const st = useWmp.getState();
+  if (!st.session || refreshInFlight) return;
+  logInfo('realtime refresh start', { tracks: st.tracks.length });
+  void refreshLibraryFromServer(st.session, st.tracks.length > 0).then(() => {
+    void useWmp.getState().loadPlaylists();
+  });
 }
 
 let audio: HTMLAudioElement | null = null;
@@ -228,6 +265,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
   playlistsError: null,
   pendingDelete: null,
   connectOpen: false,
+  librarySavedAt: 0,
 
   restore: async () => {
     const s = await loadSession();
@@ -235,6 +273,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       logInfo('session restored', { provider: s.provider, server: s.server, username: s.username, userId: s.userId });
       setLogContext({ provider: s.provider, server: s.server, username: s.username });
       set({ session: s });
+      startRealtime(s, realtimeRefresh);
     } else {
       logInfo('no stored session; opening connect dialog', {});
       set({ connectOpen: true });
@@ -249,6 +288,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       logInfo('jellyfin login complete', { server: session.server, username: session.username });
       setLogContext({ provider: session.provider, server: session.server, username: session.username });
       set({ session, loading: false, connectOpen: false });
+      startRealtime(session, realtimeRefresh);
       await get().loadLibrary();
     } catch (e) {
       logError('login failed', { error: e instanceof Error ? e.message : String(e) });
@@ -261,12 +301,14 @@ export const useWmp = create<WmpState>()((set, get) => ({
     logInfo('session adopted', { provider: session.provider, server: session.server, username: session.username });
     setLogContext({ provider: session.provider, server: session.server, username: session.username });
     set({ session, loading: false, error: null, connectOpen: false });
+    startRealtime(session, realtimeRefresh);
     await get().loadLibrary();
   },
 
   logout: () => {
     logInfo('logout / disconnect', {});
     setLogContext({});
+    stopRealtime();
     const a = getAudio();
     a.pause();
     a.removeAttribute('src');
@@ -274,8 +316,8 @@ export const useWmp = create<WmpState>()((set, get) => ({
     set({
       session: null, tracks: [], queue: [], queueIndex: -1, current: null,
       playState: WMPPlayState.wmppsStopped, view: 'songs', scope: { kind: 'all' }, search: '',
-      playlists: [], error: null, loadedCount: 0, totalCount: 0,
-      connectOpen: true,
+      playlists: [], playlistsError: null, error: null, loadedCount: 0, totalCount: 0,
+      connectOpen: true, librarySavedAt: 0,
     });
   },
 
@@ -293,7 +335,14 @@ export const useWmp = create<WmpState>()((set, get) => ({
     const hadCache = !!(cached && cached.tracks.length);
     if (hadCache) {
       // Device cache first: the UI is usable immediately, even with no network.
-      set({ tracks: cached!.tracks, loadedCount: cached!.tracks.length, totalCount: cached!.tracks.length, loading: false, error: null });
+      set({
+        tracks: cached!.tracks,
+        loadedCount: cached!.tracks.length,
+        totalCount: cached!.tracks.length,
+        loading: false,
+        error: null,
+        librarySavedAt: cached!.savedAt,
+      });
       logInfo('library cache hit', {
         key,
         tracks: cached!.tracks.length,
@@ -306,9 +355,8 @@ export const useWmp = create<WmpState>()((set, get) => ({
       set({ loading: true, error: null, loadedCount: 0, totalCount: 0 });
     }
     void get().loadPlaylists();
-    const FRESH_MS = 24 * 60 * 60 * 1000;
-    if (hadCache && Date.now() - cached!.savedAt < FRESH_MS) {
-      logInfo('library cache fresh; no network refresh', {});
+    if (hadCache && Date.now() - cached!.savedAt < STALE_MS) {
+      logInfo('library cache fresh; no network refresh', { ageMins: Math.round((Date.now() - cached!.savedAt) / 60000) });
       return;
     }
     // Missing or stale cache: fetch from the server in the background.
@@ -320,6 +368,14 @@ export const useWmp = create<WmpState>()((set, get) => ({
     if (!session) return;
     set({ loading: true, error: null });
     await refreshLibraryFromServer(session, get().tracks.length > 0);
+  },
+
+  refreshIfStale: async () => {
+    const st = get();
+    if (!st.session || refreshInFlight) return;
+    if (st.librarySavedAt && Date.now() - st.librarySavedAt < STALE_MS) return;
+    logInfo('library stale on tick; refreshing', { ageMins: st.librarySavedAt ? Math.round((Date.now() - st.librarySavedAt) / 60000) : null });
+    await refreshLibraryFromServer(st.session, st.tracks.length > 0);
   },
 
   loadPlaylists: async () => {
