@@ -35,6 +35,52 @@ const KNOWN_FIELDS: Record<string, SearchField> = {
 const DEFAULT_FIELDS: SearchField[] = ['title', 'artist', 'album', 'genre', 'composer'];
 const NUMERIC_FIELDS: SearchField[] = ['year', 'rating', 'playcount'];
 
+/**
+ * Common given-name variants, symmetric. Strict WMP prefix matching would not
+ * connect "Tony" with a library tagged "Anthony Robbins", so text terms expand
+ * through this table (e.g. "tony robbins" also matches "Anthony Robbins").
+ */
+const NAME_ALIASES: Record<string, string[]> = {
+  tony: ['anthony'], anthony: ['tony'],
+  bob: ['robert'], robert: ['bob', 'bobby'], bobby: ['robert'],
+  bill: ['william'], william: ['bill', 'will', 'billy'], will: ['william'], billy: ['william'],
+  jim: ['james'], james: ['jim', 'jimmy'], jimmy: ['james'],
+  mike: ['michael'], michael: ['mike', 'mickey'],
+  dave: ['david'], david: ['dave'],
+  steve: ['stephen', 'steven'], stephen: ['steve'], steven: ['steve'],
+  chris: ['christopher'], christopher: ['chris'],
+  nick: ['nicholas'], nicholas: ['nick'],
+  dan: ['daniel'], daniel: ['dan'],
+  matt: ['matthew'], matthew: ['matt'],
+  jeff: ['jeffrey', 'geoffrey'], jeffrey: ['jeff'],
+  tim: ['timothy'], timothy: ['tim'],
+  ron: ['ronald'], ronald: ['ron'],
+  don: ['donald'], donald: ['don'],
+  ken: ['kenneth'], kenneth: ['ken'],
+  joe: ['joseph'], joseph: ['joe'],
+  tom: ['thomas'], thomas: ['tom', 'tommy'], tommy: ['thomas'],
+  sam: ['samuel'], samuel: ['sam'],
+  ben: ['benjamin'], benjamin: ['ben'],
+  alex: ['alexander'], alexander: ['alex'],
+  andy: ['andrew'], andrew: ['andy'],
+  greg: ['gregory'], gregory: ['greg'],
+  pete: ['peter'], peter: ['pete'],
+  rick: ['richard'], richard: ['rick', 'rich', 'dick'],
+  john: ['johnny', 'jon', 'jonathan'], johnny: ['john'], jon: ['jonathan'], jonathan: ['jon', 'john'],
+  jack: ['john'],
+  liz: ['elizabeth'], elizabeth: ['liz', 'beth'], beth: ['elizabeth'],
+  kate: ['katherine', 'katie', 'catherine'], katie: ['katherine', 'kate'], katherine: ['kate', 'katie'],
+  jen: ['jennifer'], jennifer: ['jen', 'jenny'], jenny: ['jennifer'],
+  jess: ['jessica'], jessica: ['jess'],
+  becky: ['rebecca'], rebecca: ['becky'],
+  sue: ['susan'], susan: ['sue'],
+  ed: ['edward', 'eddie'], edward: ['ed', 'eddie'], eddie: ['edward'],
+  ted: ['theodore'], theodore: ['ted'],
+  chuck: ['charles'], charlie: ['charles'], charles: ['charlie', 'chuck'],
+  harry: ['henry'], henry: ['harry', 'hank'], hank: ['henry'],
+  meg: ['margaret'], margaret: ['meg', 'maggie'], maggie: ['margaret'],
+};
+
 export interface SearchRecord {
   title: string;
   artist?: string;
@@ -64,7 +110,7 @@ export function searchRecordForMedia(m: WmpMedia): SearchRecord {
 type Op = '=' | '>' | '<' | '>=' | '<=';
 
 type Node =
-  | { type: 'term'; field?: SearchField; op: Op; value: string; raw: string }
+  | { type: 'term'; field?: SearchField; op: Op; value: string; altValues?: string[]; raw: string }
   | { type: 'not'; child: Node }
   | { type: 'and'; left: Node; right: Node }
   | { type: 'or'; left: Node; right: Node };
@@ -117,7 +163,13 @@ function parseTerm(raw: string): Node {
       value = rest;
     }
   }
-  return { type: 'term', field, op, value, raw };
+  // Expand common given-name variants for single-word text terms.
+  let altValues: string[] | undefined;
+  if ((!field || !NUMERIC_FIELDS.includes(field)) && value && !/\s/.test(value)) {
+    const aliases = NAME_ALIASES[value.toLowerCase()];
+    if (aliases && aliases.length) altValues = aliases;
+  }
+  return { type: 'term', field, op, value, altValues, raw };
 }
 
 function parseQuery(input: string): Node | null {
@@ -241,8 +293,16 @@ function numericValue(rec: SearchRecord, field: SearchField): number | null {
   return isFinite(n) ? n : null;
 }
 
-function evalTerm(rec: SearchRecord, field: SearchField | undefined, op: Op, value: string, raw: string): boolean {
+function evalTerm(
+  rec: SearchRecord,
+  field: SearchField | undefined,
+  op: Op,
+  value: string,
+  raw: string,
+  altValues?: string[],
+): boolean {
   const text = value.trim();
+  const variants = altValues && altValues.length ? [text, ...altValues] : [text];
   if (field) {
     if (NUMERIC_FIELDS.includes(field)) {
       const actual = numericValue(rec, field);
@@ -262,18 +322,18 @@ function evalTerm(rec: SearchRecord, field: SearchField | undefined, op: Op, val
       }
     }
     const fieldText = rec[field] ?? '';
-    return matchesWords(fieldText, text);
+    return variants.some((v) => matchesWords(fieldText, v));
   }
   // No field: WMP searches the default field set. Every term must match at
   // least one default field (AND across fields, OR within).
   const fields = DEFAULT_FIELDS;
-  return fields.some((f) => matchesWords(rec[f] ?? '', text || raw));
+  return fields.some((f) => variants.some((v) => matchesWords(rec[f] ?? '', v || raw)));
 }
 
 function evalNode(rec: SearchRecord, node: Node): boolean {
   switch (node.type) {
     case 'term':
-      return evalTerm(rec, node.field, node.op, node.value, node.raw);
+      return evalTerm(rec, node.field, node.op, node.value, node.raw, node.altValues);
     case 'not':
       return !evalNode(rec, node.child);
     case 'and':
