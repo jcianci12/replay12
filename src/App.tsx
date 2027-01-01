@@ -325,6 +325,7 @@ function ConnectDialog() {
             <button type="button" className={provider === 'plex' ? 'ptab active' : 'ptab'} onClick={() => setProvider('plex')}>Plex</button>
           </div>
           {provider === 'jellyfin' ? (
+            <>
             <form className="connect-form" onSubmit={submit}>
               <label>
                 Server
@@ -363,6 +364,7 @@ function ConnectDialog() {
               )}
               {qcError && <div className="err">{qcError}</div>}
             </div>
+            </>
           ) : (
             <div className="connect-form">
               <button type="button" className="btn-primary" disabled={plexBusy} onClick={() => void startPlexSignIn()}>
