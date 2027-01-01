@@ -29,18 +29,42 @@ function write(colsKey: string, widths: number[] | null): void {
 export interface ColumnWidths {
   /** Saved px widths, or null while the responsive CSS defaults are in use. */
   widths: number[] | null;
-  /** Inline gridTemplateColumns style (only when widths are set). */
+  /**
+   * Inline gridTemplateColumns style: saved px widths, or the phone-width px
+   * defaults (narrowDefaults) so a phone swipes the table sideways instead of
+   * squeezing every column. Undefined on desktop while no widths are saved
+   * (the CSS `fr` defaults fit).
+   */
   gridStyle: React.CSSProperties | undefined;
   /** Total content width in px for horizontal scrolling, or undefined. */
   totalWidth: number | undefined;
+  /** Row/table content width in px (saved widths or phone defaults), or undefined. */
+  contentWidth: number | undefined;
   /** Pointer-down handler for the divider after column `index`. */
   beginResize: (index: number, e: React.PointerEvent<HTMLElement>) => void;
   /** Right-click on a divider resets that table to responsive defaults. */
   reset: () => void;
 }
 
-export function useColumnWidths(colsKey: string, count: number): ColumnWidths {
+/** True while the viewport is at or below the phone breakpoint (760 px). */
+export function useNarrow(breakpoint = 760): boolean {
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth <= breakpoint);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth <= breakpoint);
+    on();
+    window.addEventListener('resize', on);
+    window.addEventListener('orientationchange', on);
+    return () => {
+      window.removeEventListener('resize', on);
+      window.removeEventListener('orientationchange', on);
+    };
+  }, [breakpoint]);
+  return narrow;
+}
+
+export function useColumnWidths(colsKey: string, count: number, narrowDefaults?: number[]): ColumnWidths {
   const [widths, setWidths] = useState<number[] | null>(() => read(colsKey, count));
+  const narrow = useNarrow();
 
   useEffect(() => {
     let set = listeners.get(colsKey);
@@ -91,11 +115,13 @@ export function useColumnWidths(colsKey: string, count: number): ColumnWidths {
 
   const reset = useCallback(() => write(colsKey, null), [colsKey]);
 
-  const totalWidth = widths ? widths.reduce((a, b) => a + b, 0) + (widths.length - 1) * 8 : undefined;
+  const px = widths ?? (narrow && narrowDefaults && narrowDefaults.length === count ? narrowDefaults : null);
+  const contentWidth = px ? px.reduce((a, b) => a + b, 0) + (px.length - 1) * 8 : undefined;
   return {
     widths,
-    gridStyle: widths ? { gridTemplateColumns: widths.map((w) => `${w}px`).join(' ') } : undefined,
-    totalWidth,
+    gridStyle: px ? { gridTemplateColumns: px.map((w) => `${w}px`).join(' ') } : undefined,
+    totalWidth: contentWidth,
+    contentWidth,
     beginResize,
     reset,
   };

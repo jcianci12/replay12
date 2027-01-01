@@ -12,6 +12,8 @@ import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
 import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
 import { ColumnWidths, useColumnWidths } from './ui/columns';
+import { usePinchZoom } from './ui/pinch';
+import { loadUi, saveUi } from './ui/uiState';
 import { matchesMediaSearch, matchesSearch } from './wmp/search';
 import { logInfo } from './logging/logger';
 import { getJogState, joinJog, jogConfigured, leaveJog, startJog, subscribeJog, type JogClientState } from './jog/jogController';
@@ -130,7 +132,7 @@ function ResizableHead({
     <div
       ref={headRef}
       className={'listhead ' + className}
-      style={{ ...widths.gridStyle, minWidth: widths.totalWidth }}
+      style={widths.gridStyle}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).classList.contains('col-resize')) {
           e.preventDefault();
@@ -695,7 +697,7 @@ function SongsView() {
   const list = useFilteredTracks();
   const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
   const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
-  const cols = useColumnWidths('songs', 7);
+  const cols = useColumnWidths('songs', 7, [200, 60, 150, 160, 100, 56, 60]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
   // WMP12 "Matches in your library for 'X'" counts, across the whole library.
@@ -746,7 +748,7 @@ function SongsView() {
           count={list.length}
           rowHeight={24}
           className="listbody"
-          contentMinWidth={cols.totalWidth}
+          contentMinWidth={cols.contentWidth}
           onScrollLeft={(x) => {
             if (headRef.current) headRef.current.scrollLeft = x;
           }}
@@ -819,9 +821,30 @@ function useAlbumGroups(): AlbumGroup[] {
 }
 
 /** Album view: letter-grouped tile grid (WMP12 `Library > Music > Album`). */
+const ALBUM_ART_MIN = 56;
+const ALBUM_ART_MAX = 240;
+const ALBUM_ART_DEFAULT = 96;
+
 function AlbumGrid() {
   const { playTrack, search } = useWmp();
   const albums = useAlbumGroups();
+  const [artSize, setArtSize] = useState<number>(() => {
+    const saved = loadUi<number>('albumArtSize', ALBUM_ART_DEFAULT);
+    return typeof saved === 'number' && saved >= ALBUM_ART_MIN && saved <= ALBUM_ART_MAX ? saved : ALBUM_ART_DEFAULT;
+  });
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const artSizeRef = useRef(artSize);
+  artSizeRef.current = artSize;
+  // Pinch changes the tile size; WMP12 itself has a fixed 96 px grid.
+  usePinchZoom(scrollRef, {
+    min: ALBUM_ART_MIN,
+    max: ALBUM_ART_MAX,
+    value: () => artSizeRef.current,
+    onChange: (v) => setArtSize(Math.round(v)),
+  });
+  useEffect(() => {
+    saveUi('albumArtSize', artSize);
+  }, [artSize]);
   const q = search.trim();
   const groups = useMemo(() => {
     const visible = q
@@ -848,7 +871,11 @@ function AlbumGrid() {
         <span>Album</span><span>Album artist</span><span>Genre</span><span>Release year</span>
         <span>Count</span><span>Length</span><span>Rating</span>
       </div>
-      <div className="albumscroll">
+      <div
+        className="albumscroll"
+        ref={scrollRef}
+        style={{ ['--album-art' as string]: `${artSize}px` }}
+      >
         {groups.map(([letter, list]) => (
           <div key={letter}>
             <div className="letter-head">{letter}</div>
@@ -923,7 +950,7 @@ function ArtistIndex() {
     if (q) logInfo('artist search', { q, artists: artists.length, visible: visible.length, sample: visible.slice(0, 5).map((a) => a.name) });
   }, [q, artists.length, visible.length]);
 
-  const cols = useColumnWidths('artists', 3);
+  const cols = useColumnWidths('artists', 3, [200, 64, 64]);
   const headRef = useRef<HTMLDivElement>(null);
   return (
     <div className="listwrap">
@@ -937,7 +964,7 @@ function ArtistIndex() {
         count={visible.length}
         rowHeight={24}
         className="listbody"
-        contentMinWidth={cols.totalWidth}
+        contentMinWidth={cols.contentWidth}
         onScrollLeft={(x) => {
           if (headRef.current) headRef.current.scrollLeft = x;
         }}
@@ -946,7 +973,7 @@ function ArtistIndex() {
           return (
             <div
               className="group-cols row"
-              style={cols.gridStyle}
+              style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
               onDoubleClick={() => setScope({ kind: 'artist', value: a.name })}
               title="Double-click to open artist"
             >
@@ -978,7 +1005,7 @@ function ArtistPage({ artist }: { artist: string }) {
     return () => { active = false; };
   }, [tracks, artist]);
 
-  const cols = useColumnWidths('artistTracks', 8);
+  const cols = useColumnWidths('artistTracks', 8, [36, 190, 56, 46, 120, 120, 66, 88]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
   const visibleAlbums = q
@@ -1032,7 +1059,7 @@ function ArtistPage({ artist }: { artist: string }) {
               <div
                 key={t.id}
                 className={current?.id === t.id ? 'artist-cols row playing' : 'artist-cols row'}
-                style={cols.gridStyle}
+                style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
                 onDoubleClick={() => playTrack(t, al.tracks)}
@@ -1070,7 +1097,7 @@ function GenreList() {
     }).catch((e) => console.error('[wmp] genre index query failed', e));
     return () => { active = false; };
   }, [tracks]);
-  const cols = useColumnWidths('genres', 3);
+  const cols = useColumnWidths('genres', 3, [200, 64, 64]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
   const visible = q ? genres.filter(([name]) => matchesSearch({ title: name, genre: name }, q)) : genres;
@@ -1086,7 +1113,7 @@ function GenreList() {
         count={visible.length}
         rowHeight={24}
         className="listbody"
-        contentMinWidth={cols.totalWidth}
+        contentMinWidth={cols.contentWidth}
         onScrollLeft={(x) => {
           if (headRef.current) headRef.current.scrollLeft = x;
         }}
@@ -1095,7 +1122,7 @@ function GenreList() {
           return (
             <div
               className="group-cols row"
-              style={cols.gridStyle}
+              style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
               onDoubleClick={() => setScope({ kind: 'genre', value: name })}
               title="Double-click to open"
             >
@@ -1114,7 +1141,7 @@ function GenreList() {
 
 function PlaylistsView() {
   const { playlists, playlistsLoading, playlistsError, playPlaylist, session, search } = useWmp();
-  const cols = useColumnWidths('playlists', 2);
+  const cols = useColumnWidths('playlists', 2, [260, 60]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
   const visible = q ? playlists.filter((p) => matchesSearch({ title: p.name }, q)) : playlists;
@@ -1142,7 +1169,7 @@ function PlaylistsView() {
           <div
             key={p.id}
             className="pl-cols row"
-            style={cols.gridStyle}
+            style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
             onDoubleClick={() => void playPlaylist(p.id)}
             title="Double-click to play"
           >
