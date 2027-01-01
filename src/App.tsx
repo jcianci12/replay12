@@ -3,6 +3,8 @@ import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Keyboard } from '@capacitor/keyboard';
+import { BarcodeFormat, BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
+import QRCode from 'qrcode';
 import { initAudioEvents, useWmp } from './wmp/player';
 import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
@@ -396,14 +398,70 @@ function JogControl() {
   const [jog, setJog] = useState<JogClientState>(() => getJogState());
   const [code, setCode] = useState('');
   const [name, setName] = useState(session?.username || '');
+  const [qrUrl, setQrUrl] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
   useEffect(() => subscribeJog(setJog), []);
   useEffect(() => {
     if (!name && session?.username) setName(session.username);
   }, [session, name]);
+  // QR code for joining this room (shown while a jog is active).
+  useEffect(() => {
+    let alive = true;
+    if (!jog.active || !jog.room) {
+      setQrUrl('');
+      return;
+    }
+    void QRCode.toDataURL(`replay12://jog?room=${jog.room}`, { width: 360, margin: 1 })
+      .then((url) => {
+        if (alive) setQrUrl(url);
+      })
+      .catch(() => {
+        if (alive) setQrUrl('');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [jog.active, jog.room]);
   const listenerName = name.trim() || 'Listener';
   const join = (e: React.FormEvent) => {
     e.preventDefault();
     void joinJog(code, listenerName);
+  };
+  const extractRoom = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    const m = /room=([A-Z0-9]{4,8})/i.exec(trimmed) || /^([A-Z0-9]{5})$/i.exec(trimmed);
+    return m ? m[1].toUpperCase() : null;
+  };
+  const scanQr = async () => {
+    setScanMsg('');
+    if (!Capacitor.isNativePlatform()) {
+      setScanMsg('QR scanning is available in the phone app.');
+      return;
+    }
+    setScanning(true);
+    try {
+      let perm = await BarcodeScanner.checkPermissions();
+      if (perm.camera !== 'granted') perm = await BarcodeScanner.requestPermissions();
+      if (perm.camera !== 'granted') {
+        setScanMsg('Camera permission is needed to scan the QR code.');
+        return;
+      }
+      const result = await BarcodeScanner.scan({ formats: [BarcodeFormat.QrCode] });
+      const raw = result.barcodes?.[0]?.rawValue || '';
+      if (!raw) return;
+      const room = extractRoom(raw);
+      if (!room) {
+        setScanMsg('That QR code is not a Jog code.');
+        return;
+      }
+      setCode(room);
+      await joinJog(room, listenerName);
+    } catch (e) {
+      setScanMsg('Scan failed: ' + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setScanning(false);
+    }
   };
   return (
     <>
@@ -429,9 +487,15 @@ function JogControl() {
                     <span>{jog.room}</span>
                     <button type="button" className="btn-small" onClick={() => void navigator.clipboard?.writeText(jog.room)}>Copy</button>
                   </div>
+                  {qrUrl && (
+                    <div className="jog-qr-wrap">
+                      <img className="jog-qr" src={qrUrl} alt="Jog join QR code" />
+                      <div className="jog-qr-cap">Scan from Replay 12 to join</div>
+                    </div>
+                  )}
                   <div className="login-note">
-                    {jog.peers} listening · play, pause, seek and next stay in sync · both devices need the same library.
-                    Whoever presses first wins.
+                    {jog.peers} listening · play, pause, seek and next stay in sync · the track is relayed through
+                    sync.tekonline.com.au so listeners do not need the library server. Whoever presses first wins.
                   </div>
                   <button type="button" className="btn-small danger-text" onClick={() => void leaveJog()}>Leave jog</button>
                 </>
@@ -455,6 +519,10 @@ function JogControl() {
                     </label>
                     <button className="btn-small" type="submit" disabled={jog.busy || !code.trim()}>Join jog</button>
                   </form>
+                  <button type="button" className="btn-small" disabled={scanning || jog.busy} onClick={() => void scanQr()}>
+                    {scanning ? 'Opening camera…' : '📷 Scan QR code'}
+                  </button>
+                  {scanMsg && <div className="login-note">{scanMsg}</div>}
                   {!jogConfigured() && <div className="err">Jog relay is not configured in this build.</div>}
                 </>
               )}
