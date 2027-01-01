@@ -11,9 +11,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Playback audio session: keeps WKWebView audio playing when the phone
         // is locked or the mute switch is on, and enables lock-screen /
         // Control Centre now-playing metadata and remote transport commands.
+        // Set the CATEGORY only: per Apple's guidance, activating the session is
+        // deferred until playback starts, and WebKit activates it itself when the
+        // media element starts playing. Activating it here (and again on every
+        // background transition) makes iOS treat the session as stale and cuts
+        // WebView audio off as soon as the app leaves the foreground.
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-            try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             NSLog("Replay12: AVAudioSession setup failed: \(error)")
         }

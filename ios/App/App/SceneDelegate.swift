@@ -15,24 +15,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
-    // Background audio: with a UIScene lifecycle the AppDelegate background
-    // callbacks do not fire, so re-arm the playback audio session here.
-    private func activatePlaybackSession() {
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            NSLog("Replay12: AVAudioSession activate failed: \(error)")
-        }
-    }
-
-    func sceneDidEnterBackground(_ scene: UIScene) {
-        activatePlaybackSession()
-    }
-
-    func sceneWillEnterForeground(_ scene: UIScene) {
-        activatePlaybackSession()
-    }
+    // Background audio: do NOT re-set the category or re-activate the audio
+    // session when the app goes to the background. Doing that on
+    // sceneDidEnterBackground (builds 40-43) tore down WebKit's active playback
+    // session and the audio stopped the moment the app was backgrounded.
+    // WebKit keeps its own session alive; the category is set once at launch.
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
