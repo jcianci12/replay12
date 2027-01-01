@@ -30,6 +30,7 @@ jobs:
         env:
           VITE_LOG_ENDPOINT: ${{ secrets.VITE_LOG_ENDPOINT }}
           VITE_LIVE_UPDATE_URL: ${{ secrets.VITE_LIVE_UPDATE_URL }}
+          VITE_JOG_ENDPOINT: ${{ secrets.VITE_JOG_ENDPOINT }}
 
       - run: npx cap sync ios
 
@@ -81,6 +82,7 @@ jobs:
         env:
           VITE_LOG_ENDPOINT: ${{ secrets.VITE_LOG_ENDPOINT }}
           VITE_LIVE_UPDATE_URL: ${{ secrets.VITE_LIVE_UPDATE_URL }}
+          VITE_JOG_ENDPOINT: ${{ secrets.VITE_JOG_ENDPOINT }}
 
       - run: npx cap sync ios
 

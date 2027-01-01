@@ -10,6 +10,7 @@ import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
 import { ColumnWidths, useColumnWidths } from './ui/columns';
 import { matchesMediaSearch, matchesSearch } from './wmp/search';
 import { logInfo } from './logging/logger';
+import { getJogState, joinJog, jogConfigured, leaveJog, startJog, subscribeJog, type JogClientState } from './jog/jogController';
 
 /* ---------- helpers ---------- */
 
@@ -374,9 +375,94 @@ function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
           }}
         />
       )}
+      <JogControl />
       <button className="btn-small" onClick={() => void refreshLibrary()} title="Refresh library from server">↻</button>
       <button className="btn-small" onClick={() => void loadPlaylists()} title="Reload playlists">⟳</button>
     </div>
+  );
+}
+
+/* ---------- Jog (listen together) ---------- */
+
+function JogControl() {
+  const { session } = useWmp();
+  const [open, setOpen] = useState(false);
+  const [jog, setJog] = useState<JogClientState>(() => getJogState());
+  const [code, setCode] = useState('');
+  const [name, setName] = useState(session?.username || '');
+  useEffect(() => subscribeJog(setJog), []);
+  useEffect(() => {
+    if (!name && session?.username) setName(session.username);
+  }, [session, name]);
+  const listenerName = name.trim() || 'Listener';
+  const join = (e: React.FormEvent) => {
+    e.preventDefault();
+    void joinJog(code, listenerName);
+  };
+  return (
+    <>
+      <button
+        className={jog.active ? 'btn-small jog-active' : 'btn-small'}
+        onClick={() => setOpen(true)}
+        title="Jog: listen together in sync with another device"
+      >
+        {jog.active ? `🎵 ${jog.room}` : '🎵 Jog'}
+      </button>
+      {open && (
+        <div className="modal-bg connect-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
+          <div className="dialog-connect jog-dialog" role="dialog" aria-modal="true" aria-label="Jog — listen together">
+            <div className="dialog-titlebar">
+              <span>Jog — listen together</span>
+              <button type="button" className="dialog-x" onClick={() => setOpen(false)} title="Close">✕</button>
+            </div>
+            <div className="dialog-body">
+              {jog.active ? (
+                <>
+                  <div className="login-sub">Room code — share it with the other listener:</div>
+                  <div className="jog-code">
+                    <span>{jog.room}</span>
+                    <button type="button" className="btn-small" onClick={() => void navigator.clipboard?.writeText(jog.room)}>Copy</button>
+                  </div>
+                  <div className="login-note">
+                    {jog.peers} listening · play, pause, seek and next stay in sync · both devices need the same library.
+                    Whoever presses first wins.
+                  </div>
+                  <button type="button" className="btn-small danger-text" onClick={() => void leaveJog()}>Leave jog</button>
+                </>
+              ) : (
+                <>
+                  <div className="login-sub">Listen in sync with someone else. Start a jog and share the code, or join with a code.</div>
+                  <button type="button" className="btn-primary" disabled={jog.busy} onClick={() => void startJog(listenerName)}>
+                    {jog.busy ? 'Starting…' : 'Start a jog'}
+                  </button>
+                  <form className="connect-form" onSubmit={join}>
+                    <label>
+                      Room code
+                      <input
+                        value={code}
+                        onChange={(e) => setCode(e.target.value.toUpperCase())}
+                        placeholder="e.g. K7M2Q"
+                        maxLength={8}
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                      />
+                    </label>
+                    <button className="btn-small" type="submit" disabled={jog.busy || !code.trim()}>Join jog</button>
+                  </form>
+                  {!jogConfigured() && <div className="err">Jog relay is not configured in this build.</div>}
+                </>
+              )}
+              {jog.error && <div className="err">{jog.error}</div>}
+            </div>
+            <div className="dialog-foot">
+              <span className="login-note">Listening session relay · no account needed</span>
+              <span className="dialog-spacer" />
+              <button type="button" className="btn-small" onClick={() => setOpen(false)}>Close</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

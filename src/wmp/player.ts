@@ -7,6 +7,7 @@ import {
 } from '../jellyfin/libraryDb';
 import { clearSession, loadSession, saveSession } from '../storage/sessionStore';
 import { startRealtime, stopRealtime } from '../backend/realtime';
+import { broadcastJog, initJog, leaveJog, type JogAction } from '../jog/jogController';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
 import { A, AudioSortKey, getItemInfo, WMPPlayState, WmpMedia } from './model';
 import {
@@ -366,6 +367,75 @@ function playCurrent(get: () => WmpState): void {
   });
 }
 
+/* ---------- Jog (listen together) remote apply ---------- */
+
+let applyingRemoteJog = false;
+
+function seekAudioTo(ms: number): void {
+  const a = getAudio();
+  const target = Math.max(0, ms / 1000);
+  const apply = () => {
+    try {
+      a.currentTime = target;
+    } catch {
+      /* ignore */
+    }
+  };
+  if (a.readyState >= 1) apply();
+  else a.addEventListener('loadedmetadata', apply, { once: true });
+  useWmp.setState({ position: Math.round(ms) });
+}
+
+/** Applies a room state broadcast by another listener. */
+function applyRemoteJog(st: JogAction): void {
+  if (applyingRemoteJog) return;
+  const s = useWmp.getState();
+  const a = getAudio();
+  const age = Math.max(0, Date.now() - st.serverTime * 1000);
+  const expected = Math.max(0, (st.position || 0) + (st.playing ? age : 0));
+  applyingRemoteJog = true;
+  try {
+    if (st.action === 'stop') {
+      a.pause();
+      a.currentTime = 0;
+      useWmp.setState({ playState: WMPPlayState.wmppsStopped, position: 0 });
+      return;
+    }
+    const target = st.trackId ? s.tracks.find((t) => t.id === st.trackId) : s.current;
+    if (!target) {
+      logWarn('jog: remote track not in library', { trackId: st.trackId });
+      return;
+    }
+    if (s.current?.id !== target.id) {
+      let queue = s.queue;
+      let queueIndex = queue.findIndex((t) => t.id === target.id);
+      if (queueIndex < 0) {
+        queue = [target];
+        queueIndex = 0;
+      }
+      useWmp.setState({ queue, queueIndex, current: target, position: expected, duration: target.duration, error: null });
+      if (a.src !== target.sourceUrl) a.src = target.sourceUrl;
+      if (st.playing) {
+        a.play().catch((e: unknown) => logWarn('jog: remote play failed', { error: String(e) }));
+      } else {
+        a.pause();
+      }
+      seekAudioTo(expected);
+      return;
+    }
+    // Same track: pause, or play and correct drift over 1.5 s.
+    if (!st.playing) {
+      if (!a.paused) a.pause();
+      seekAudioTo(expected);
+      return;
+    }
+    if (a.paused) a.play().catch((e: unknown) => logWarn('jog: remote play failed', { error: String(e) }));
+    if (Math.abs(a.currentTime * 1000 - expected) > 1500) seekAudioTo(expected);
+  } finally {
+    applyingRemoteJog = false;
+  }
+}
+
 export const useWmp = create<WmpState>()((set, get) => ({
   session: null,
   tracks: [],
@@ -439,6 +509,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     logInfo('logout / disconnect', {});
     setLogContext({});
     stopRealtime();
+    void leaveJog();
     const a = getAudio();
     a.pause();
     a.removeAttribute('src');
@@ -555,6 +626,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     }
     set({ queue: list, queueIndex: idx, current: media, position: 0, duration: media.duration, error: null });
     playCurrent(get);
+    if (!applyingRemoteJog) void broadcastJog('play', { trackId: media.id, position: 0, playing: true });
   },
 
   playPlaylist: async (playlistId) => {
@@ -570,6 +642,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       }
       set({ queue: items, queueIndex: 0, current: items[0], view: 'nowplaying', position: 0, duration: items[0].duration });
       playCurrent(get);
+      if (!applyingRemoteJog) void broadcastJog('play', { trackId: items[0].id, position: 0, playing: true });
     } catch (e) {
       logError('playPlaylist failed', { playlistId, error: e instanceof Error ? e.message : String(e) });
       set({ error: 'Playlist failed: ' + (e instanceof Error ? e.message : String(e)) });
@@ -585,11 +658,21 @@ export const useWmp = create<WmpState>()((set, get) => ({
         const first = st.queue[0];
         set({ queueIndex: 0, current: first, position: 0, duration: first.duration, error: null });
         playCurrent(get);
+        if (!applyingRemoteJog) void broadcastJog('play', { trackId: first.id, position: 0, playing: true });
       }
       return;
     }
-    if (a.paused) playCurrent(get);
-    else a.pause();
+    if (a.paused) {
+      playCurrent(get);
+      if (!applyingRemoteJog) {
+        void broadcastJog('play', { trackId: st.current.id, position: Math.round(a.currentTime * 1000), playing: true });
+      }
+    } else {
+      a.pause();
+      if (!applyingRemoteJog) {
+        void broadcastJog('pause', { trackId: st.current.id, position: Math.round(a.currentTime * 1000), playing: false });
+      }
+    }
   },
 
   next: () => {
@@ -628,6 +711,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     if (!media) return;
     set({ queueIndex: idx, current: media, position: 0, duration: media.duration, error: null });
     playCurrent(get);
+    if (!applyingRemoteJog) void broadcastJog('track', { trackId: media.id, position: 0, playing: true });
   },
 
   previous: () => {
@@ -644,6 +728,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     if (!media) return;
     set({ queueIndex: idx, current: media, position: 0, duration: media.duration, error: null });
     playCurrent(get);
+    if (!applyingRemoteJog) void broadcastJog('track', { trackId: media.id, position: 0, playing: true });
   },
 
   stop: () => {
@@ -651,13 +736,16 @@ export const useWmp = create<WmpState>()((set, get) => ({
     a.pause();
     a.currentTime = 0;
     set({ playState: WMPPlayState.wmppsStopped, position: 0 });
+    if (!applyingRemoteJog) void broadcastJog('stop', { position: 0, playing: false });
   },
 
   seek: (fraction) => {
     const a = getAudio();
     if (!isFinite(a.duration) || a.duration <= 0) return;
     a.currentTime = Math.max(0, Math.min(1, fraction)) * a.duration;
-    set({ position: Math.round(a.currentTime * 1000) });
+    const pos = Math.round(a.currentTime * 1000);
+    set({ position: pos });
+    if (!applyingRemoteJog) void broadcastJog('seek', { position: pos, playing: !a.paused });
   },
 
   setVolume: (v) => {
@@ -727,6 +815,19 @@ export const useWmp = create<WmpState>()((set, get) => ({
     });
   },
 }));
+
+initJog({
+  applyRemote: applyRemoteJog,
+  getActionBase: () => {
+    const s = useWmp.getState();
+    const a = getAudio();
+    return {
+      trackId: s.current?.id ?? '',
+      position: Math.round(a.currentTime * 1000),
+      playing: !!s.current && !a.paused,
+    };
+  },
+});
 
 // dev-only handle for debugging/spec capture
 if (import.meta.env.DEV) (window as unknown as { __wmp?: typeof useWmp }).__wmp = useWmp;

@@ -8,14 +8,50 @@ GET /health returns {"ok": true}.
 
 import json
 import os
+import secrets
+import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "8787"))
 LOG_DIR = os.environ.get("LOG_DIR", "/home/jon/replay12-logs")
 BUNDLE_DIR = os.environ.get("BUNDLE_DIR", "/home/jon/replay12-bundles")
 os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(BUNDLE_DIR, exist_ok=True)
+
+# ---------------- "Jog" sync rooms (listen together) ----------------
+JOG_COND = threading.Condition()
+JOG_ROOMS = {}
+JOG_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+
+def _jog_public(room):
+    return {
+        "version": room["version"],
+        "state": room["state"],
+        "peers": len(room["peers"]),
+        "serverTime": time.time(),
+    }
+
+
+def _jog_new_code():
+    while True:
+        code = "".join(secrets.choice(JOG_CODE_ALPHABET) for _ in range(5))
+        if code not in JOG_ROOMS:
+            return code
+
+
+def _jog_cleanup(now):
+    for code in list(JOG_ROOMS.keys()):
+        room = JOG_ROOMS[code]
+        # drop peers we have not heard from for 90 s; drop empty rooms
+        for pid, info in list(room["peers"].items()):
+            if now - info.get("lastSeen", 0) > 90:
+                room["peers"].pop(pid, None)
+        if not room["peers"]:
+            JOG_ROOMS.pop(code, None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -33,13 +69,135 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
+    def _handle_jog(self, path, data):
+        now = time.time()
+        if path == "/jog/create":
+            name = str(data.get("name") or "Host")[:40]
+            pid = secrets.token_hex(6)
+            with JOG_COND:
+                _jog_cleanup(now)
+                code = _jog_new_code()
+                JOG_ROOMS[code] = {
+                    "version": 0,
+                    "state": None,
+                    "peers": {pid: {"name": name, "lastSeen": now}},
+                    "created": now,
+                }
+                payload = {"room": code, "peerId": pid, **_jog_public(JOG_ROOMS[code])}
+            self._send(200, json.dumps(payload).encode())
+            return
+        if path == "/jog/join":
+            code = str(data.get("room") or "").upper().strip()
+            name = str(data.get("name") or "Guest")[:40]
+            pid = secrets.token_hex(6)
+            with JOG_COND:
+                _jog_cleanup(now)
+                room = JOG_ROOMS.get(code)
+                if not room:
+                    self._send(404, json.dumps({"error": "room not found"}).encode())
+                    return
+                room["peers"][pid] = {"name": name, "lastSeen": now}
+                JOG_COND.notify_all()
+                payload = {"room": code, "peerId": pid, **_jog_public(room)}
+            self._send(200, json.dumps(payload).encode())
+            return
+        if path == "/jog/action":
+            code = str(data.get("room") or "").upper().strip()
+            pid = str(data.get("peerId") or "")
+            action = str(data.get("action") or "").strip()
+            if not code or not action:
+                self._send(400, b'{"error":"room and action required"}')
+                return
+            try:
+                pos = float(data.get("position", 0))
+            except (TypeError, ValueError):
+                pos = 0.0
+            if not (0 <= pos < 86_400_000):
+                pos = 0.0
+            with JOG_COND:
+                room = JOG_ROOMS.get(code)
+                if not room:
+                    self._send(404, json.dumps({"error": "room not found"}).encode())
+                    return
+                if pid and pid in room["peers"]:
+                    room["peers"][pid]["lastSeen"] = now
+                elif pid:
+                    room["peers"][pid] = {"name": "Guest", "lastSeen": now}
+                room["version"] += 1
+                state = {
+                    "action": action,
+                    "trackId": str(data.get("trackId") or ""),
+                    "position": pos,
+                    "playing": bool(data.get("playing")),
+                    "peerId": pid,
+                    "serverTime": time.time(),
+                    "version": room["version"],
+                }
+                room["state"] = state
+                JOG_COND.notify_all()
+                payload = _jog_public(room)
+            self._send(200, json.dumps(payload).encode())
+            return
+        if path == "/jog/leave":
+            code = str(data.get("room") or "").upper().strip()
+            pid = str(data.get("peerId") or "")
+            with JOG_COND:
+                room = JOG_ROOMS.get(code)
+                if room:
+                    room["peers"].pop(pid, None)
+                    _jog_cleanup(now)
+                    JOG_COND.notify_all()
+            self._send(200, b'{"ok":true}')
+            return
+        self._send(404, b'{"error":"unknown jog endpoint"}')
+
     def do_OPTIONS(self):
         self._send(204)
 
     def do_GET(self):
-        path = self.path.split("?", 1)[0]
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path.startswith("/health"):
             self._send(200, b'{"ok":true}')
+            return
+        if path == "/jog/state":
+            qs = parse_qs(parsed.query)
+            code = (qs.get("room") or [""])[0].upper()
+            peer = (qs.get("peer") or [""])[0]
+            try:
+                since = int((qs.get("since") or ["0"])[0])
+            except ValueError:
+                since = 0
+            try:
+                wait = float((qs.get("wait") or ["20"])[0])
+            except ValueError:
+                wait = 20.0
+            wait = max(0.0, min(wait, 25.0))
+            deadline = time.time() + wait
+            with JOG_COND:
+                room = JOG_ROOMS.get(code)
+                if not room:
+                    self._send(404, json.dumps({"error": "room not found"}).encode())
+                    return
+                if peer and peer in room["peers"]:
+                    room["peers"][peer]["lastSeen"] = time.time()
+                while (
+                    code in JOG_ROOMS
+                    and JOG_ROOMS[code]["version"] <= since
+                    and time.time() < deadline
+                ):
+                    JOG_COND.wait(timeout=min(1.0, max(0.05, deadline - time.time())))
+                    if peer and peer in JOG_ROOMS.get(code, {}).get("peers", {}):
+                        JOG_ROOMS[code]["peers"][peer]["lastSeen"] = time.time()
+                    _jog_cleanup(time.time())
+                room = JOG_ROOMS.get(code)
+                if not room:
+                    self._send(404, json.dumps({"error": "room closed"}).encode())
+                    return
+                if peer and peer in room["peers"]:
+                    room["peers"][peer]["lastSeen"] = time.time()
+                payload = _jog_public(room)
+            self._send(200, json.dumps(payload).encode())
             return
         if path.startswith("/bundle/"):
             name = os.path.basename(path)
@@ -68,6 +226,19 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b'{"error":"not found"}')
 
     def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path.startswith("/jog/"):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 200_000:
+                    raise ValueError("bad length")
+                data = json.loads(self.rfile.read(length).decode("utf-8", "replace"))
+            except Exception as e:  # noqa: BLE001
+                self._send(400, json.dumps({"error": str(e)}).encode())
+                return
+            self._handle_jog(path, data)
+            return
         if not self.path.startswith("/log"):
             self._send(404, b'{"error":"not found"}')
             return
