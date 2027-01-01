@@ -5,6 +5,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Keyboard } from '@capacitor/keyboard';
 import { BarcodeFormat, BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
 import QRCode from 'qrcode';
+import { quickConnectInitiate, quickConnectPoll } from './jellyfin/client';
 import { initAudioEvents, useWmp } from './wmp/player';
 import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
@@ -189,6 +190,70 @@ function ConnectDialog() {
   const [plexServer, setPlexServer] = useState(session?.provider === 'plex' ? session.server : 'http://192.168.1.10:32400');
   const [plexToken, setPlexToken] = useState('');
 
+  // Jellyfin Quick Connect: 6-digit code typed in Jellyfin, no password here.
+  const [qcCode, setQcCode] = useState('');
+  const [qcBusy, setQcBusy] = useState(false);
+  const [qcError, setQcError] = useState('');
+  const qcCancelRef = useRef(false);
+
+  useEffect(() => {
+    if (!connectOpen) {
+      qcCancelRef.current = true;
+      setQcCode('');
+      setQcBusy(false);
+      setQcError('');
+    }
+  }, [connectOpen]);
+
+  useEffect(() => () => { qcCancelRef.current = true; }, []);
+
+  const cancelQuickConnect = () => {
+    qcCancelRef.current = true;
+    setQcBusy(false);
+    setQcCode('');
+  };
+
+  const startQuickConnect = async () => {
+    if (!server.trim()) {
+      setQcError('Enter the Jellyfin server address first.');
+      return;
+    }
+    setQcError('');
+    setQcCode('');
+    setQcBusy(true);
+    qcCancelRef.current = false;
+    try {
+      const qc = await quickConnectInitiate(server);
+      if (qcCancelRef.current) return;
+      setQcCode(qc.code);
+      const deadline = Date.now() + 5 * 60 * 1000;
+      while (!qcCancelRef.current && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (qcCancelRef.current) return;
+        try {
+          const s = await quickConnectPoll(server, qc.secret);
+          if (s) {
+            await adoptSession(s);
+            setQcCode('');
+            setQcBusy(false);
+            return;
+          }
+        } catch {
+          /* transient poll error: keep waiting */
+        }
+      }
+      if (!qcCancelRef.current) {
+        setQcError('Quick Connect timed out. Try again.');
+        setQcCode('');
+        setQcBusy(false);
+      }
+    } catch (e) {
+      setQcError(e instanceof Error ? e.message : String(e));
+      setQcCode('');
+      setQcBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!connectOpen || !session) return;
     if (session.provider === 'jellyfin') {
@@ -278,6 +343,26 @@ function ConnectDialog() {
               </button>
               {error && <div className="err">{error}</div>}
             </form>
+            <div className="qc-box">
+              {qcCode ? (
+                <>
+                  <div className="login-sub">Enter this code in Jellyfin: user menu → Quick Connect.</div>
+                  <div className="qc-code">{qcCode}</div>
+                  <div className="login-note">Waiting for approval on the Jellyfin side…</div>
+                  <button type="button" className="btn-small" onClick={cancelQuickConnect}>Cancel</button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-small"
+                  disabled={qcBusy || !server.trim()}
+                  onClick={() => void startQuickConnect()}
+                >
+                  {qcBusy ? 'Starting Quick Connect…' : 'Use Quick Connect (no password)'}
+                </button>
+              )}
+              {qcError && <div className="err">{qcError}</div>}
+            </div>
           ) : (
             <div className="connect-form">
               <button type="button" className="btn-primary" disabled={plexBusy} onClick={() => void startPlexSignIn()}>

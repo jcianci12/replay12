@@ -59,6 +59,64 @@ export async function authenticate(server: string, username: string, password: s
   return { provider: 'jellyfin', server: base, token: j.AccessToken, userId: j.User.Id, username: j.User.Name };
 }
 
+/* ---------- Jellyfin Quick Connect (code-based login) ---------- */
+
+export interface QuickConnectStart {
+  secret: string;
+  code: string;
+}
+
+/** Starts a Quick Connect session and returns the 6-digit code for the user to enter in Jellyfin. */
+export async function quickConnectInitiate(server: string): Promise<QuickConnectStart> {
+  const base = normalizeServer(server);
+  let r: Response;
+  const t0 = performance.now();
+  try {
+    r = await fetch(base + '/QuickConnect/Initiate', {
+      method: 'POST',
+      headers: { Authorization: authHeader(), Accept: 'application/json', 'Content-Type': 'application/json' },
+    });
+  } catch (e) {
+    logHttp('POST', base + '/QuickConnect/Initiate', 0, performance.now() - t0, 'quick connect network error');
+    throw new JellyfinError('Cannot reach the server: ' + (e instanceof Error ? e.message : String(e)));
+  }
+  logHttp('POST', base + '/QuickConnect/Initiate', r.status, performance.now() - t0, 'quick connect initiate');
+  if (!r.ok) {
+    throw new JellyfinError(
+      r.status === 401 || r.status === 403
+        ? 'Quick Connect is disabled on this server (enable it in Jellyfin Dashboard → General).'
+        : `Quick Connect failed (${r.status})`,
+      r.status,
+    );
+  }
+  const j = await r.json();
+  logInfo('jellyfin quick connect initiated', { code: j.Code });
+  return { secret: j.Secret, code: j.Code };
+}
+
+/**
+ * Polls a Quick Connect session. Returns the session when the user approved the
+ * code in Jellyfin, otherwise null.
+ */
+export async function quickConnectPoll(server: string, secret: string): Promise<Session | null> {
+  const base = normalizeServer(server);
+  const r = await fetch(`${base}/QuickConnect/Connect?secret=${encodeURIComponent(secret)}`, {
+    headers: { Authorization: authHeader(), Accept: 'application/json' },
+  });
+  if (!r.ok) throw new JellyfinError(`Quick Connect poll failed (${r.status})`, r.status);
+  const j = await r.json();
+  if (!j.Authenticated) return null;
+  const r2 = await fetch(base + '/Users/AuthenticateWithQuickConnect', {
+    method: 'POST',
+    headers: { Authorization: authHeader(), Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Secret: secret }),
+  });
+  if (!r2.ok) throw new JellyfinError(`Quick Connect login failed (${r2.status})`, r2.status);
+  const j2 = await r2.json();
+  logInfo('jellyfin quick connect login ok', { username: j2.User?.Name, userId: j2.User?.Id });
+  return { provider: 'jellyfin', server: base, token: j2.AccessToken, userId: j2.User.Id, username: j2.User.Name };
+}
+
 function headers(session: Session): HeadersInit {
   return { 'X-Emby-Token': session.token, Accept: 'application/json' };
 }
