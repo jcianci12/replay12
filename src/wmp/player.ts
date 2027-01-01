@@ -22,6 +22,7 @@ import {
 } from '../jog/jogController';
 import { expectedPositionMs, needsSeek } from '../jog/syncMath';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
+import { loadRatings, ratingCount, withRatings } from './ratings';
 import { A, AudioSortKey, getItemInfo, WMPPlayState, WmpMedia } from './model';
 import {
   deleteItem,
@@ -131,6 +132,7 @@ async function refreshLibraryFromServer(session: Session, hadCache: boolean): Pr
     const t1 = performance.now();
     const before = useWmp.getState().tracks.length;
     try {
+      await loadRatings();
       const tracks = await getAllAudio(session, (loaded, total, partial) => {
         // With a cached library on screen, keep showing it while the refresh runs.
         if (hadCache) useWmp.setState({ loadedCount: loaded, totalCount: total });
@@ -143,7 +145,7 @@ async function refreshLibraryFromServer(session: Session, hadCache: boolean): Pr
         console.warn('[replay12] could not save library cache', e);
       }
       useWmp.setState({
-        tracks,
+        tracks: withRatings(tracks),
         loading: false,
         loadedCount: tracks.length,
         totalCount: tracks.length,
@@ -795,8 +797,9 @@ export const useWmp = create<WmpState>()((set, get) => ({
     const hadCache = !!(cached && cached.tracks.length);
     if (hadCache) {
       // Device cache first: the UI is usable immediately, even with no network.
+      await loadRatings();
       set({
-        tracks: cached!.tracks,
+        tracks: withRatings(cached!.tracks),
         loadedCount: cached!.tracks.length,
         totalCount: cached!.tracks.length,
         loading: false,
@@ -805,6 +808,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       });
       logInfo('library cache hit', {
         key,
+        ratings: ratingCount(),
         tracks: cached!.tracks.length,
         ms: Math.round(performance.now() - t0),
         savedAt: new Date(cached!.savedAt).toISOString(),

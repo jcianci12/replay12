@@ -361,6 +361,27 @@ code{{font-size:22px;letter-spacing:3px}}</style>
                 payload = _jog_public(room)
             self._send(200, json.dumps(payload).encode())
             return
+        if path == "/ratings.json":
+            # Song ratings imported from the Windows Media Player 12 library database
+            # (wmdb User.Rating, 0-99), keyed by Jellyfin item id. Replaced by upload.
+            fp = os.path.join(BUNDLE_DIR, "ratings.json")
+            if not os.path.isfile(fp):
+                self._send(404, b'{"error":"ratings not found"}')
+                return
+            try:
+                with open(fp, "rb") as f:
+                    data = f.read()
+            except Exception as e:  # noqa: BLE001
+                self._send(500, json.dumps({"error": str(e)}).encode())
+                return
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path.startswith("/bundle/"):
             name = os.path.basename(path)
             if not (name == "latest.json" or name.endswith(".zip")):
