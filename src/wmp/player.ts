@@ -406,14 +406,70 @@ function jogMetaFor(media: WmpMedia): JogMeta {
   };
 }
 
-/** Relay the track audio through the sync server, then broadcast the play. */
-function jogTrackStarted(media: WmpMedia): void {
+/** Track id whose audio the relay currently holds (so a play broadcast can be sent). */
+let relayedTrackId = '';
+
+/** True when the relay can serve this track's audio right now. */
+async function relayHasTrack(room: string, trackId: string): Promise<boolean> {
+  try {
+    const res = await fetch(jogAudioUrl(room, trackId), { headers: { Range: 'bytes=0-1' } });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Relay the track audio through the sync server, then broadcast the play.
+ * Listeners fetch audio from the relay, so the upload must finish first.
+ */
+function jogTrackStarted(media: WmpMedia, position = 0): void {
   if (applyingRemoteJog || !getJogState().active) return;
   const meta = jogMetaFor(media);
   void (async () => {
     const ok = await publishTrackToRelay(media);
     if (!getJogState().active) return;
-    await broadcastJog('play', { trackId: media.id, position: 0, playing: true, meta: ok ? meta : meta });
+    relayedTrackId = ok ? media.id : '';
+    await broadcastJog('play', { trackId: media.id, position, playing: true, meta });
+  })();
+}
+
+/**
+ * Switches this device to a track relayed by another peer. Waits for the relay
+ * to actually hold the audio (the broadcast can arrive a moment before the
+ * upload is visible) instead of letting the audio element 404.
+ */
+let remoteApplySeq = 0;
+function applyRelayedTrack(room: string, target: WmpMedia, st: JogAction): void {
+  const seq = ++remoteApplySeq;
+  void (async () => {
+    let available = await relayHasTrack(room, target.id);
+    for (let i = 0; !available && i < 8 && seq === remoteApplySeq && getJogState().active; i++) {
+      await new Promise((r) => setTimeout(r, 700));
+      available = await relayHasTrack(room, target.id);
+    }
+    if (seq !== remoteApplySeq) return; // a newer room state superseded this one
+    logInfo('jog: remote track ready', { trackId: target.id, available });
+    relayedTrackId = available ? target.id : '';
+    applyingRemoteJog = true;
+    try {
+      const s2 = useWmp.getState();
+      const expected = expectedPositionMs(st, Date.now(), st.meta?.duration);
+      let queue = s2.queue;
+      let queueIndex = queue.findIndex((t) => t.id === target.id);
+      if (queueIndex < 0) {
+        queue = [target];
+        queueIndex = 0;
+      }
+      useWmp.setState({ queue, queueIndex, current: target, position: expected, duration: target.duration, error: null });
+      const a = getAudio();
+      if (a.src !== target.sourceUrl) a.src = target.sourceUrl;
+      if (st.playing) a.play().catch((e: unknown) => logWarn('jog: remote play failed', { error: String(e) }));
+      else a.pause();
+      seekAudioTo(expected);
+    } finally {
+      applyingRemoteJog = false;
+    }
   })();
 }
 
@@ -440,6 +496,7 @@ function applyRemoteJog(st: JogAction): void {
       return;
     }
     if (st.action === 'stop') {
+      remoteApplySeq++; // cancel any pending relayed-track switch
       a.pause();
       a.currentTime = 0;
       useWmp.setState({ playState: WMPPlayState.wmppsStopped, position: 0 });
@@ -477,13 +534,17 @@ function applyRemoteJog(st: JogAction): void {
       return;
     }
     if (s.current?.id !== target.id) {
+      if (jogRoom && target.sourceUrl === jogAudioUrl(jogRoom, target.id)) {
+        // Relayed track: switch once the relay actually holds the audio.
+        applyRelayedTrack(jogRoom, target, st);
+        return;
+      }
       let queue = s.queue;
       let queueIndex = queue.findIndex((t) => t.id === target.id);
       if (queueIndex < 0) {
         queue = [target];
         queueIndex = 0;
       }
-      // (socket state is applied below; synthetic relay tracks use the same path)
       useWmp.setState({ queue, queueIndex, current: target, position: expected, duration: target.duration, error: null });
       if (a.src !== target.sourceUrl) a.src = target.sourceUrl;
       if (st.playing) {
@@ -495,6 +556,8 @@ function applyRemoteJog(st: JogAction): void {
       return;
     }
     // Same track: pause, or play and correct drift over 1.5 s.
+    remoteApplySeq++;
+    relayedTrackId = jogRoom ? st.trackId : relayedTrackId;
     if (!st.playing) {
       if (!a.paused) a.pause();
       seekAudioTo(expected);
@@ -729,19 +792,24 @@ export const useWmp = create<WmpState>()((set, get) => ({
         const first = st.queue[0];
         set({ queueIndex: 0, current: first, position: 0, duration: first.duration, error: null });
         playCurrent(get);
-        if (!applyingRemoteJog) void broadcastJog('play', { trackId: first.id, position: 0, playing: true });
+        jogTrackStarted(first);
       }
       return;
     }
     if (a.paused) {
       playCurrent(get);
       if (!applyingRemoteJog) {
-        void broadcastJog('play', {
-          trackId: st.current.id,
-          position: Math.round(a.currentTime * 1000),
-          playing: true,
-          meta: jogMetaFor(st.current),
-        });
+        if (getJogState().active && relayedTrackId !== st.current.id) {
+          // The relay does not hold this track yet: upload it before broadcasting.
+          jogTrackStarted(st.current, Math.round(a.currentTime * 1000));
+        } else {
+          void broadcastJog('play', {
+            trackId: st.current.id,
+            position: Math.round(a.currentTime * 1000),
+            playing: true,
+            meta: jogMetaFor(st.current),
+          });
+        }
       }
     } else {
       a.pause();
@@ -822,6 +890,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     a.pause();
     a.currentTime = 0;
     set({ playState: WMPPlayState.wmppsStopped, position: 0 });
+    relayedTrackId = '';
     if (!applyingRemoteJog) void broadcastJog('stop', { position: 0, playing: false });
   },
 
