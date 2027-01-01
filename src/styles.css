@@ -263,7 +263,7 @@ button { font-family: inherit; cursor: pointer; }
 .plex-advanced label { margin-bottom: 6px; }
 .plex-advanced .btn-small { margin-top: 4px; }
 .sidebar .sidegroup:last-of-type { margin-bottom: 0; }
-.sidebar .disconnect { margin-top: auto; }
+.sidebar .disconnect { margin-top: auto; border: 1px solid #9db9d4; background: #e9f2fb; border-radius: 3px; }
 
 /* ---------- modal + error bar ---------- */
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
