@@ -3,3 +3,8 @@ dist
 .env.local
 releases/
 auth/*.p8
+auth/*.p12
+auth/*.key
+auth/*.csr
+auth/*.cer
+auth/*.mobileprovision
