@@ -9,6 +9,7 @@ import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPP
 import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
 import { ColumnWidths, useColumnWidths } from './ui/columns';
 import { matchesMediaSearch, matchesSearch } from './wmp/search';
+import { logInfo } from './logging/logger';
 
 /* ---------- helpers ---------- */
 
@@ -620,8 +621,34 @@ function ArtistIndex() {
   useEffect(() => {
     let active = true;
     void getArtists().then((rows) => {
-      if (active) setArtists(rows.map((a) => ({ name: a.name, albumCount: a.albumCount, trackCount: a.trackCount })).sort((x, y) => x.name.localeCompare(y.name)));
-    }).catch((e) => console.error('[wmp] artist index query failed', e));
+      if (!active) return;
+      let list = rows.map((a) => ({ name: a.name, albumCount: a.albumCount, trackCount: a.trackCount }));
+      if (list.length === 0 && tracks.length > 0) {
+        // Fallback: rebuild the artist index from the cached tracks when the
+        // IndexedDB artists store is empty.
+        const m = new Map<string, { name: string; albumCount: number; trackCount: number; albums: Set<string> }>();
+        for (const t of tracks) {
+          const name = getItemInfo(t, A.author).trim();
+          if (!name) continue;
+          const lower = name.toLowerCase();
+          let rec = m.get(lower);
+          if (!rec) {
+            rec = { name, albumCount: 0, trackCount: 0, albums: new Set() };
+            m.set(lower, rec);
+          }
+          rec.trackCount++;
+          rec.albums.add(albumKey(t));
+        }
+        list = [...m.values()].map(({ albums, ...rest }) => ({ ...rest, albumCount: albums.size }));
+        logInfo('artist index: rebuilt from tracks (empty store)', { count: list.length });
+      }
+      list.sort((x, y) => x.name.localeCompare(y.name));
+      logInfo('artist index loaded', { stored: rows.length, total: list.length });
+      setArtists(list);
+    }).catch((e) => {
+      logInfo('artist index query failed', { error: e instanceof Error ? e.message : String(e) });
+      console.error('[wmp] artist index query failed', e);
+    });
     return () => { active = false; };
   }, [tracks]);
   const q = search.trim();
@@ -629,6 +656,9 @@ function ArtistIndex() {
     () => (q ? artists.filter((a) => matchesSearch({ title: a.name, artist: a.name }, q)) : artists),
     [artists, q],
   );
+  useEffect(() => {
+    if (q) logInfo('artist search', { q, artists: artists.length, visible: visible.length, sample: visible.slice(0, 5).map((a) => a.name) });
+  }, [q, artists.length, visible.length]);
 
   const cols = useColumnWidths('artists', 3);
   const headRef = useRef<HTMLDivElement>(null);
