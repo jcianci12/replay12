@@ -270,6 +270,34 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/health"):
             self._send(200, b'{"ok":true}')
             return
+        if path in ("/jog", "/jog/"):
+            # Landing page for QR / share links: https://sync.tekonline.com.au/jog?room=CODE
+            qs = parse_qs(parsed.query)
+            room = (qs.get("room") or [""])[0].upper()
+            room = "".join(c for c in room if c.isalnum())[:8]
+            link = "replay12://jog?room=" + room
+            page = f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay 12 Jog</title>
+<style>body{{font-family:-apple-system,Segoe UI,Arial,sans-serif;background:#0d2137;color:#eaf3fc;text-align:center;padding:40px 16px}}
+a.btn{{display:inline-block;margin-top:16px;padding:12px 22px;background:#2a6fb0;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}}
+code{{font-size:22px;letter-spacing:3px}}</style>
+<script>var room="{room}"; if(room){{setTimeout(function(){{location.href="replay12://jog?room="+encodeURIComponent(room);}},150);}}</script>
+</head><body>
+<h1>Replay 12 &mdash; Jog</h1>
+<p>{"Opening Replay 12 to join room <code>" + room + "</code>&hellip;" if room else "No room code in this link."}</p>
+<a class="btn" href="{link}">Open Replay 12</a>
+<p style="margin-top:24px;color:#9fb6cc">No app yet? Enter room code <b>{room}</b> in Replay 12 &rarr; Jog &rarr; Join.</p>
+</body></html>"""
+            body = page.encode("utf-8")
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path.startswith("/jog/audio/") or path.startswith("/jog/art/"):
             parts = path.strip("/").split("/")
             # /jog/audio/<room>/<track> or /jog/art/<room>/<track>

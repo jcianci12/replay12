@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Keyboard } from '@capacitor/keyboard';
@@ -492,6 +493,21 @@ function JogControl() {
   useEffect(() => {
     if (!name && session?.username) setName(session.username);
   }, [session, name]);
+  // Deep link (camera-scanned QR / replay12://jog?room=CODE) opens and joins the room.
+  useEffect(() => {
+    const onDeepLink = (ev: Event) => {
+      const room = (ev as CustomEvent<{ room?: string }>).detail?.room;
+      if (!room) return;
+      const code = room.toUpperCase();
+      setOpen(true);
+      setCode(code);
+      if (!getJogState().active) {
+        void joinJog(code, (name || session?.username || 'Listener').trim());
+      }
+    };
+    window.addEventListener('replay12:jog', onDeepLink);
+    return () => window.removeEventListener('replay12:jog', onDeepLink);
+  }, [name, session]);
   // QR code for joining this room (shown while a jog is active).
   useEffect(() => {
     let alive = true;
@@ -499,7 +515,7 @@ function JogControl() {
       setQrUrl('');
       return;
     }
-    void QRCode.toDataURL(`replay12://jog?room=${jog.room}`, { width: 360, margin: 1 })
+    void QRCode.toDataURL(`https://sync.tekonline.com.au/jog?room=${jog.room}`, { width: 360, margin: 1 })
       .then((url) => {
         if (alive) setQrUrl(url);
       })
@@ -1394,6 +1410,37 @@ export default function App() {
     }
   }, [restore]);
 
+  // Deep links: replay12://jog?room=CODE opens the app and joins the Jog room.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let handle: { remove: () => void } | null = null;
+    const onUrl = (url: string) => {
+      const m = /room=([A-Z0-9]{4,8})/i.exec(url) || /replay12:\/\/jog\/?([A-Z0-9]{4,8})/i.exec(url);
+      if (m) {
+        const room = m[1].toUpperCase();
+        logInfo('deep link jog room', { room });
+        window.dispatchEvent(new CustomEvent('replay12:jog', { detail: { room } }));
+      }
+    };
+    void CapApp.addListener('appUrlOpen', (ev) => onUrl(ev.url)).then((h) => {
+      handle = h;
+    });
+    void CapApp.getLaunchUrl()
+      .then((lu) => {
+        if (lu?.url) onUrl(lu.url);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      try {
+        handle?.remove();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, []);
+
   // Dev convenience only: .env.local supplies VITE_WMP_DEV_* (gitignored, never shipped).
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -1451,6 +1498,37 @@ export default function App() {
       document.removeEventListener('focusin', onFocus);
       document.removeEventListener('focusout', onBlur);
       close();
+    };
+  }, []);
+
+  // Deep links: replay12://jog?room=CODE (custom scheme) or https://sync.tekonline.com.au/jog?room=CODE
+  // (web page redirects to the custom scheme). Joins the Jog room and closes the connect dialog.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const handleUrl = (url?: string | null) => {
+      if (!url) return;
+      let room: string | null = null;
+      try {
+        const u = new URL(url);
+        room = u.searchParams.get('room');
+      } catch {
+        /* fall through to regex */
+      }
+      if (!room) {
+        const m = /[?&]room=([A-Z0-9]{4,8})/i.exec(url);
+        if (m) room = m[1];
+      }
+      if (!room) return;
+      const st = useWmp.getState();
+      st.closeConnect();
+      void joinJog(room.toUpperCase(), st.session?.username || 'Listener');
+    };
+    void CapApp.getLaunchUrl()
+      .then((r) => handleUrl(r?.url))
+      .catch(() => {});
+    const sub = CapApp.addListener('appUrlOpen', (ev) => handleUrl(ev.url));
+    return () => {
+      void sub.then((h) => h.remove()).catch(() => {});
     };
   }, []);
 
