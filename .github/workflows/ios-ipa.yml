@@ -15,6 +15,10 @@ on:
 
 jobs:
   unsigned-ipa:
+    # Manual only: queueing two macOS jobs on every push made GitHub cancel the
+    # testflight job after ~15 min waiting for a runner. Run this from the Actions
+    # tab (Run workflow) when an unsigned IPA artifact is actually needed.
+    if: github.event_name == 'workflow_dispatch'
     # xcode-27 image: macOS 27 with Xcode 27.x (iOS 27 SDK). macos-latest only has
     # Xcode 26.x, which triggers ITMS-90725 (Apple requires the iOS 27 SDK from April 2027).
     runs-on: xcode-27
