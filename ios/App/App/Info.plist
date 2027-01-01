@@ -35,17 +35,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>au.com.tekonline.replay12</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>replay12</string>
-			</array>
-		</dict>
-	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Replay 12 uses the camera to scan a Jog QR code to join a listen-together session.</string>
 	<key>NSAppTransportSecurity</key>
