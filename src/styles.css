@@ -6,7 +6,7 @@
   --accent: #1f5fa8;
   --text: #1a2f45;
   --dim: #5f7388;
-  --listbg: #ffffff;
+  --listbg: rgba(255, 255, 255, 0.84);
   --listtext: #17212b;
   --rowline: #e3e9f0;
   --rowhover: #eaf3fb;
@@ -31,13 +31,13 @@ button { font-family: inherit; cursor: pointer; }
   height: 100%;
   display: flex;
   flex-direction: column;
-  /* WMP12 window background: pale-blue Aero glass with a soft highlight sweeping
-     from the top left and a lighter bloom at the bottom right (samples from the
-     1934x1544 capture: #DCEAF3 body, #E4EEF7 nav pane). */
-  background:
-    radial-gradient(1100px 640px at 10% -10%, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0) 62%),
-    radial-gradient(900px 520px at 98% 110%, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 60%),
-    linear-gradient(180deg, #eef5fc 0%, #dfeaf5 44%, #d3e0ee 100%);
+  /* Window background: candidate B (glass waves), own art in assets/ai/bg-b.svg.
+     The gradient underneath is the fallback if the image cannot load. */
+  background-color: #dce9f5;
+  background-image: url('../assets/ai/bg-b.jpg');
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
 }
 
 /* ---------- title bar ---------- */
@@ -94,7 +94,9 @@ button { font-family: inherit; cursor: pointer; }
 
 .sidebar {
   width: 190px; flex: 0 0 190px;
-  background: var(--panel);
+  /* Translucent so the window background (candidate B) shows through, like the
+     WMP12 gradient nav pane over the Aero glass. */
+  background: rgba(235, 242, 248, 0.58);
   border-right: 1px solid #c8d8e8;
   padding: 8px 6px;
   overflow-y: auto;
@@ -140,6 +142,8 @@ button { font-family: inherit; cursor: pointer; }
 .col-resize:hover::after, .col-resize:active::after { background: #1f5fa8; width: 3px; }
 .col-resize:active { background: rgba(42, 111, 176, 0.18); }
 .listbody { flex: 1 1 auto; overflow: auto; position: relative; background: var(--listbg); }
+/* Slightly stronger veil where dense text sits on top of the background image. */
+.songs-cols, .artist-cols, .group-cols, .pl-cols { background-color: transparent; }
 .listbody.simple { overflow: auto; }
 
 .songs-cols { display: grid; grid-template-columns: 3fr 70px 2fr 2fr 1.2fr 60px 55px; gap: 8px; align-items: center; }
@@ -167,7 +171,10 @@ button { font-family: inherit; cursor: pointer; }
 /* ---------- now playing ---------- */
 .np {
   flex: 1 1 auto; display: flex; min-height: 0;
-  background: linear-gradient(#0f2740, #07141f);
+  /* Candidate E (faint disc-ring + 12 watermark) behind the dark Now Playing glow. */
+  background-image: linear-gradient(rgba(9, 26, 43, 0.86), rgba(5, 16, 27, 0.94)), url('../assets/ai/bg-e.jpg');
+  background-size: cover;
+  background-position: center;
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
 }

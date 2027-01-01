@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Replay 12 — window background candidates</title>
+    <style>
+      body { margin: 0; font: 13px 'Segoe UI', Arial, sans-serif; background: #12202f; color: #eaf3fc; padding: 18px; }
+      h1 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+      p.note { color: #9fc0dc; margin: 0 0 14px; max-width: 900px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(470px, 1fr)); gap: 22px; }
+      .card h2 { font-size: 13px; margin: 0 0 6px; font-weight: 600; color: #cfe4f7; }
+      .raw { display: block; width: 100%; height: 180px; object-fit: cover; border-radius: 4px; border: 1px solid #2a5f8f; }
+      .cap { font-size: 11px; color: #8fb0cc; margin: 4px 0 8px; }
+      /* App chrome mock with translucent panes so the background shows through. */
+      .mock { position: relative; width: 100%; height: 300px; border: 1px solid #2a5f8f; border-radius: 4px; overflow: hidden; background-size: cover; background-position: center; }
+      .m-title { position: absolute; inset: 0 0 auto 0; height: 26px; background: linear-gradient(#eaf3fc, #d8e7f6); border-bottom: 1px solid #b9c8d8; display: flex; align-items: center; padding: 0 8px; color: #1a3a56; font-size: 11px; }
+      .m-main { position: absolute; inset: 26px 0 60px 0; display: flex; }
+      .m-side { width: 92px; background: rgba(235, 242, 248, 0.55); backdrop-filter: blur(1px); border-right: 1px solid #c8d8e8; padding: 8px 6px; font-size: 11px; color: #1a3a56; line-height: 1.9; }
+      .m-list { flex: 1 1 auto; background: rgba(255, 255, 255, 0.86); }
+      .m-head { height: 20px; background: rgba(226, 234, 242, 0.9); border-bottom: 1px solid #b9c8d8; display: flex; align-items: center; padding: 0 8px; font-size: 11px; font-weight: 600; color: #274b6b; gap: 10px; }
+      .m-row { height: 19px; border-bottom: 1px solid #e3e9f0; display: flex; align-items: center; padding: 0 8px; font-size: 11px; color: #17212b; gap: 10px; }
+      .m-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      .m-tr { position: absolute; inset: auto 0 0 0; height: 60px; background: linear-gradient(#edf4fc 0%, #e3edf8 45%, #d2dbe8 100%); border-top: 1px solid #b6c5d6; display: flex; align-items: center; justify-content: center; }
+      .m-cap { display: flex; gap: 6px; align-items: center; padding: 4px 12px; border-radius: 20px; background: linear-gradient(#fbfdff, #e2ebf5 55%, #d5e1ee); border: 1px solid #b3c4d6; box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(20,45,70,.18); }
+      .m-btn { width: 22px; height: 22px; border-radius: 11px; background: linear-gradient(#ffffff, #d3e3f4); border: 1px solid #9fb8d2; }
+      .m-play { width: 32px; height: 32px; border-radius: 16px; background: radial-gradient(circle at 50% 26%, #a6dcff 0%, #48a3ea 42%, #1c72c2 74%, #0f5391 100%); border: 1px solid #0c4a86; }
+    </style>
+  </head>
+  <body>
+    <h1>Replay 12 — window background candidates</h1>
+    <p class="note">
+      Top: the raw image. Below: the same image under a mock of the app (title bar, translucent nav pane,
+      mostly-covering list, glass transport band). In the real app the list stays opaque white, so the
+      background is visible mainly in the nav pane — I can make the nav pane translucent (as mocked) so it shows.
+      Tell me a letter, or "like B but stronger" etc.
+    </p>
+    <div class="grid" id="grid"></div>
+    <script>
+      const items = [
+        ['a', 'A — Aero glass (WMP12 capture): highlight top-left, bloom bottom-right'],
+        ['b', 'B — Glass waves: white + blue ribbons'],
+        ['c', 'C — Aurora: cool blue glows top-right and bottom-left'],
+        ['d', 'D — Deeper blue gradient, stronger (most visible under panes)'],
+        ['e', 'E — Light gradient with a large faint disc-ring/12 watermark']
+      ];
+      const grid = document.getElementById('grid');
+      for (const [k, label] of items) {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <h2>${label}</h2>
+          <img class="raw" src="bg-${k}.png" alt="bg-${k}" />
+          <div class="cap">bg-${k}.png</div>
+          <div class="mock" style="background-image:url('bg-${k}.png')">
+            <div class="m-title">Replay 12 · Library</div>
+            <div class="m-main">
+              <div class="m-side">Music<br>Artist<br>Album<br>Genre<br>Playlists</div>
+              <div class="m-list">
+                <div class="m-head"><span>Title ▲</span><span>Length</span><span>Artist</span><span>Album</span></div>
+                <div class="m-row"><span>(Nothing But) Flowers</span><span>5:34</span><span>Talking Heads</span><span>Once in a Lifetime</span></div>
+                <div class="m-row"><span>(Reprise)</span><span>6:11</span><span>The Verve</span><span>A Northern Soul</span></div>
+                <div class="m-row"><span>(Nice Dream)</span><span>3:53</span><span>Radiohead</span><span>The Bends</span></div>
+                <div class="m-row"><span>Stellar Pathway</span><span>4:37</span><span>Neon Genesis</span><span>Unlimited Dreams</span></div>
+                <div class="m-row"><span>Ocean Society</span><span>7:48</span><span>Neon Genesis</span><span>Unlimited Dreams</span></div>
+              </div>
+            </div>
+            <div class="m-tr"><div class="m-cap"><div class="m-btn"></div><div class="m-btn"></div><div class="m-play"></div><div class="m-btn"></div><div class="m-btn"></div></div></div>
+          </div>`;
+        grid.appendChild(card);
+      }
+    </script>
+  </body>
+</html>

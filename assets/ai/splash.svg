@@ -17,6 +17,14 @@
     </radialGradient>
   </defs>
   <rect width="2732" height="2732" fill="url(#bg)"/>
+  <!-- Candidate E watermark: faint disc ring + 12, offset bottom-right. -->
+  <g transform="translate(1980 1880) scale(2.4) translate(-512 -512)" opacity="0.14">
+    <circle cx="512" cy="512" r="352" fill="none" stroke="#bfe0ff" stroke-width="26"/>
+    <g fill="none" stroke="#bfe0ff" stroke-opacity="0.9" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 392 404 L 452 372 L 452 652"/>
+      <path d="M 512 400 q 96 -34 118 62 q 14 62 -62 132 L 512 652 L 638 652"/>
+    </g>
+  </g>
   <g transform="translate(1366 1240) scale(1.6) translate(-512 -512)">
     <circle cx="512" cy="512" r="352" fill="url(#disc)"/>
     <circle cx="512" cy="512" r="352" fill="none" stroke="url(#ring)" stroke-width="34"/>
