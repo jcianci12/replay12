@@ -18,6 +18,7 @@ import {
   type JogAction,
   type JogMeta,
 } from '../jog/jogController';
+import { expectedPositionMs, needsSeek } from '../jog/syncMath';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
 import { A, AudioSortKey, getItemInfo, WMPPlayState, WmpMedia } from './model';
 import {
@@ -421,10 +422,23 @@ function applyRemoteJog(st: JogAction): void {
   if (applyingRemoteJog) return;
   const s = useWmp.getState();
   const a = getAudio();
-  const age = Math.max(0, Date.now() - st.serverTime * 1000);
-  const expected = Math.max(0, (st.position || 0) + (st.playing ? age : 0));
+  const expected = expectedPositionMs(st, Date.now(), st.meta?.duration);
   applyingRemoteJog = true;
   try {
+    // Another peer asked to skip. Only the peer that owns the queue (more than one
+    // track, and playing the same track) advances; it then broadcasts the new play.
+    if (st.action === 'next' || st.action === 'prev') {
+      if (st.peerId === getJogState().peerId) return;
+      if (s.queue.length > 1 && s.current?.id === st.trackId) {
+        logInfo('jog: remote skip request', { action: st.action, trackId: st.trackId });
+        applyingRemoteJog = false;
+        if (st.action === 'next') useWmp.getState().next();
+        else useWmp.getState().previous();
+      } else {
+        logInfo('jog: skip request ignored', { action: st.action, queue: s.queue.length, current: s.current?.id });
+      }
+      return;
+    }
     if (st.action === 'stop') {
       a.pause();
       a.currentTime = 0;
@@ -487,7 +501,7 @@ function applyRemoteJog(st: JogAction): void {
       return;
     }
     if (a.paused) a.play().catch((e: unknown) => logWarn('jog: remote play failed', { error: String(e) }));
-    if (Math.abs(a.currentTime * 1000 - expected) > 1500) seekAudioTo(expected);
+    if (needsSeek(a.currentTime * 1000, expected)) seekAudioTo(expected);
   } finally {
     applyingRemoteJog = false;
   }
@@ -740,6 +754,11 @@ export const useWmp = create<WmpState>()((set, get) => ({
   next: () => {
     const st = get();
     if (st.queue.length === 0) return;
+    if (!applyingRemoteJog && getJogState().active && st.queue.length <= 1) {
+      // Listener holds only the relayed track: ask the peer with the queue to advance.
+      void broadcastJog('next', { trackId: st.current?.id ?? '', position: 0, playing: true });
+      return;
+    }
     let idx = st.queueIndex;
     if (st.shuffle) {
       if (st.queue.length > 1) {
@@ -780,8 +799,13 @@ export const useWmp = create<WmpState>()((set, get) => ({
     const st = get();
     const a = getAudio();
     if (st.queue.length === 0) return;
+    if (!applyingRemoteJog && getJogState().active && st.queue.length <= 1) {
+      void broadcastJog('prev', { trackId: st.current?.id ?? '', position: 0, playing: true });
+      return;
+    }
     if (a.currentTime > 3) {
       a.currentTime = 0;
+      if (!applyingRemoteJog) void broadcastJog('seek', { position: 0, playing: !a.paused });
       return;
     }
     let idx = st.queueIndex - 1;

@@ -15,7 +15,7 @@ export interface JogMeta {
 }
 
 export interface JogAction {
-  action: 'play' | 'pause' | 'seek' | 'stop' | 'track';
+  action: 'play' | 'pause' | 'seek' | 'stop' | 'track' | 'next' | 'prev';
   trackId: string;
   /** Playback position in ms at serverTime. */
   position: number;
