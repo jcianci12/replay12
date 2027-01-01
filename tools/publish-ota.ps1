@@ -14,7 +14,7 @@ Set-Location $root
 
 $remoteDir = "/home/jon/replay12-bundles"
 $remoteFile = "ubuntuserver:"
-$baseUrl = "http://100.89.58.49:8787/bundle"
+$baseUrl = "http://sync.tekonline.com.au/bundle"
 
 Write-Host "==> building web app"
 npm run build
