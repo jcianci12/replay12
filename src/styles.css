@@ -422,3 +422,19 @@ body.kbd-open .connect-form { gap: 6px; }
   body.kbd-open .search { flex: 1 1 auto; width: auto; }
   body.kbd-open .content { flex: 1 1 auto; min-height: 0; }
 }
+
+/* ---------- Jog sync spinner ---------- */
+.spinner {
+  display: inline-block; width: 14px; height: 14px; vertical-align: middle;
+  border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: #ffffff;
+  border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.np-art { position: relative; }
+.np-sync {
+  position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; justify-content: center; background: rgba(4, 14, 24, 0.72);
+  color: #eaf3fc; font-size: 13px; border-radius: 2px;
+}
+.np-sync .spinner { width: 26px; height: 26px; border-width: 3px; }
+.trbtn .spinner { border-color: rgba(0, 0, 0, 0.2); border-top-color: #1d4e78; }

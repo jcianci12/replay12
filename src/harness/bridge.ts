@@ -86,6 +86,7 @@ export function initHarnessBridge(): void {
         duration: st.duration,
         playing: st.playState === WMPPlayState.wmppsPlaying,
         playState: st.playState,
+        sync: st.sync,
         jog: { active: jog.active, room: jog.room, peers: jog.peers, busy: jog.busy, error: jog.error },
       },
       '*',

@@ -19,6 +19,7 @@ interface SideState {
   duration: number;
   playing: boolean;
   playState: number;
+  sync: { trackId: string | null; progress: number } | null;
   jog: { active: boolean; room: string; peers: number; busy: boolean; error: string | null };
 }
 
@@ -61,7 +62,7 @@ function render(): void {
     const cur = s.current ? `${s.current.name} (${s.current.id.slice(0, 8)})` : 'nothing';
     statEl[side].textContent =
       `${s.session ? s.session.username : 'no login'} · tracks ${s.tracks} · queue ${s.queue} · ` +
-      `${cur} · ${fmtMs(s.position)}/${fmtMs(s.duration)} · ${s.playing ? 'PLAYING' : 'paused'} · ` +
+      `${cur} · ${s.sync ? `SYNC ${s.sync.progress}% · ` : ''}${fmtMs(s.position)}/${fmtMs(s.duration)} · ${s.playing ? 'PLAYING' : 'paused'} · ` +
       `jog ${s.jog.active ? `${s.jog.room} (${s.jog.peers} peer)` : 'off'}${s.jog.error ? ` ! ${s.jog.error}` : ''}`;
   }
   const a = state.A;
@@ -128,7 +129,7 @@ document.getElementById('reset')?.addEventListener('click', () => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(what: string, pred: () => boolean, timeoutMs = 25000): Promise<void> {
+async function waitFor(what: string, pred: () => boolean, timeoutMs = 45000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (pred()) return;
@@ -173,10 +174,15 @@ async function runScript(): Promise<void> {
 
   let firstId = '';
   results.push(await step('A plays a track, B follows the same track', async () => {
+    const before = a()?.current?.id ?? '';
     send('A', 'play-index', { index: 0 });
-    await waitFor('both on the same track', () => !!a()?.current && !!b()?.current && a()!.current!.id === b()!.current!.id);
+    await waitFor('both on the same new track', () => {
+      const x = a()?.current?.id;
+      const y = b()?.current?.id;
+      return !!x && x !== before && x === y;
+    });
     firstId = a()!.current!.id;
-    await waitFor('both playing', () => a()!.playing && b()!.playing, 20000);
+    await waitFor('both playing', () => a()!.playing && b()!.playing, 60000);
   }));
 
   results.push(await step('positions agree within 3 s after 4 s of playback', async () => {
@@ -216,6 +222,8 @@ async function runScript(): Promise<void> {
   }));
 
   results.push(await step('B seeks to 50%: A follows', async () => {
+    // Let both audio elements settle after the resume before seeking.
+    await waitFor('both playing with a known duration', () => a()!.playing && b()!.playing && a()!.duration > 0 && b()!.duration > 0, 20000);
     send('B', 'seek', { fraction: 0.5 });
     await waitFor('both near the middle', () => {
       const half = a()!.duration / 2;

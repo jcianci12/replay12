@@ -1198,16 +1198,23 @@ function PlaylistsView() {
 /* ---------- now playing ---------- */
 
 function NowPlaying() {
-  const { current, queue, queueIndex, playTrack, position, duration } = useWmp();
+  const { current, queue, queueIndex, playTrack, position, duration, sync, playState } = useWmp();
   if (!current) {
     return <div className="np empty-big">Nothing is playing. Pick a song in the Library.</div>;
   }
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  const syncing = (!!sync && sync.trackId === current.id) || playState === WMPPlayState.wmppsBuffering;
   return (
     <div className="np">
       <div className="np-artcol">
         <div className="np-art">
           {current.imageUrl ? <img src={current.imageUrl} alt="" /> : <div className="np-noart">♪</div>}
+          {syncing && (
+            <div className="np-sync" role="status" aria-live="polite">
+              <span className="spinner" />
+              <span>{sync ? `Syncing ${sync.progress}%` : 'Buffering…'}</span>
+            </div>
+          )}
         </div>
         <div className="np-title">{current.name}</div>
         <div className="np-sub">{getItemInfo(current, A.author)}</div>
@@ -1337,10 +1344,11 @@ function PlaylistPane() {
 
 function Transport() {
   const {
-    current, playState, position, duration, volume, muted, shuffle, loop, autoRewind,
+    current, playState, position, duration, sync, volume, muted, shuffle, loop, autoRewind,
     togglePlay, next, previous, stop, seek, setVolume, toggleMute, toggleShuffle, toggleLoop, toggleAutoRewind, requestDelete,
   } = useWmp();
   const playing = playState === WMPPlayState.wmppsPlaying;
+  const syncing = (!!sync && (!current || sync.trackId === current.id)) || playState === WMPPlayState.wmppsBuffering;
   const pct = duration > 0 ? (position / duration) * 100 : 0;
   return (
     <div className="transport">
@@ -1350,7 +1358,9 @@ function Transport() {
             <div className="tr-art">{current.imageUrl ? <img src={current.imageUrl} alt="" /> : <div className="tr-noart">♪</div>}</div>
             <div className="tr-meta">
               <div className="ellipsis">{current.name}</div>
-              <div className="ellipsis dim">{getItemInfo(current, A.author)}</div>
+              <div className="ellipsis dim">
+                {syncing ? (sync ? `Syncing ${sync.progress}%…` : 'Buffering…') : getItemInfo(current, A.author)}
+              </div>
             </div>
           </>
         ) : (
@@ -1362,7 +1372,9 @@ function Transport() {
         <div className="tr-buttons">
           <button className="trbtn" onClick={toggleShuffle} title="Shuffle" style={{ color: shuffle ? '#8ec7ff' : undefined }}>⤨</button>
           <button className="trbtn" onClick={previous} title="Previous">⏮</button>
-          <button className="trbtn play" onClick={togglePlay} title={playing ? 'Pause' : 'Play'}>{playing ? '⏸' : '▶'}</button>
+          <button className="trbtn play" onClick={togglePlay} title={syncing ? 'Syncing…' : playing ? 'Pause' : 'Play'}>
+            {syncing ? <span className="spinner" /> : playing ? '⏸' : '▶'}
+          </button>
           <button className="trbtn" onClick={stop} title="Stop">⏹</button>
           <button className="trbtn" onClick={next} title="Next">⏭</button>
           <button className="trbtn" onClick={toggleLoop} title="Loop playlist (IWMPSettings loop)" style={{ color: loop ? '#8ec7ff' : undefined }}>🔁</button>
