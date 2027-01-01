@@ -13,6 +13,7 @@ import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPP
 import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
 import { ColumnWidths, useColumnWidths } from './ui/columns';
 import { usePinchZoom } from './ui/pinch';
+import { longPress } from './ui/longPress';
 import { loadUi, saveUi } from './ui/uiState';
 import { matchesMediaSearch, matchesSearch } from './wmp/search';
 import { logInfo } from './logging/logger';
@@ -767,18 +768,26 @@ function SongsView() {
           }}
           render={(i) => {
             const t = list[i];
+            const lp = longPress(() => requestDelete(t.id));
             return (
               <div
                 className={current?.id === t.id ? 'songs-cols row playing' : 'songs-cols row'}
                 style={cols.gridStyle}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
-                onDoubleClick={() => playTrack(t, list)}
+                onDoubleClick={() => {
+                  if (lp.consume()) return;
+                  playTrack(t, list);
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   requestDelete(t.id);
                 }}
-                title="Double-click to play · right-click to delete"
+                onTouchStart={lp.onTouchStart}
+                onTouchMove={lp.onTouchMove}
+                onTouchEnd={lp.onTouchEnd}
+                onTouchCancel={lp.onTouchCancel}
+                title="Double-click to play · right-click (or press and hold) to delete"
               >
                 <div className="cell ellipsis">{t.name}</div>
                 <div className="num">{formatDuration(t.duration)}</div>
@@ -1003,7 +1012,7 @@ function ArtistIndex() {
 
 /** Artist page (`Library > Music > Artist > <name>`): album groups + track table (WMP12). */
 function ArtistPage({ artist }: { artist: string }) {
-  const { tracks, playTrack, setScope, current, search } = useWmp();
+  const { tracks, playTrack, setScope, current, search, requestDelete } = useWmp();
   const [albums, setAlbums] = useState<AlbumGroup[]>([]);
   useEffect(() => {
     let active = true;
@@ -1068,14 +1077,27 @@ function ArtistPage({ artist }: { artist: string }) {
                 <div className="dim small">{al.year || 'Unknown Year'}</div>
               </div>
             </div>
-            {al.tracks.map((t, i) => (
+            {al.tracks.map((t, i) => {
+              const lp = longPress(() => requestDelete(t.id));
+              return (
               <div
                 key={t.id}
                 className={current?.id === t.id ? 'artist-cols row playing' : 'artist-cols row'}
                 style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData(DRAG_MIME, t.id)}
-                onDoubleClick={() => playTrack(t, al.tracks)}
+                onDoubleClick={() => {
+                  if (lp.consume()) return;
+                  playTrack(t, al.tracks);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  requestDelete(t.id);
+                }}
+                onTouchStart={lp.onTouchStart}
+                onTouchMove={lp.onTouchMove}
+                onTouchEnd={lp.onTouchEnd}
+                onTouchCancel={lp.onTouchCancel}
               >
                 <div className="num">{t.indexNumber ?? i + 1}</div>
                 <div className="ellipsis">{t.name}</div>
@@ -1086,7 +1108,8 @@ function ArtistPage({ artist }: { artist: string }) {
                 <div>{getItemInfo(t, 'Size') ? `${(Number(getItemInfo(t, 'Size')) / 1e6).toFixed(1)} MB` : ''}</div>
                 <div />
               </div>
-            ))}
+              );
+            })}
           </div>
         ))}
       </div>
@@ -1198,16 +1221,25 @@ function PlaylistsView() {
 /* ---------- now playing ---------- */
 
 function NowPlaying() {
-  const { current, queue, queueIndex, playTrack, position, duration, sync, playState } = useWmp();
+  const { current, queue, queueIndex, playTrack, position, duration, sync, playState, requestDelete } = useWmp();
   if (!current) {
     return <div className="np empty-big">Nothing is playing. Pick a song in the Library.</div>;
   }
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   const syncing = (!!sync && sync.trackId === current.id) || playState === WMPPlayState.wmppsBuffering;
+  const artPress = longPress(() => requestDelete(current.id));
   return (
     <div className="np">
       <div className="np-artcol">
-        <div className="np-art">
+        <div
+          className="np-art"
+          onContextMenu={(e) => { e.preventDefault(); requestDelete(current.id); }}
+          onTouchStart={artPress.onTouchStart}
+          onTouchMove={artPress.onTouchMove}
+          onTouchEnd={artPress.onTouchEnd}
+          onTouchCancel={artPress.onTouchCancel}
+          title="Right-click or press and hold to delete this track"
+        >
           {current.imageUrl ? <img src={current.imageUrl} alt="" /> : <div className="np-noart">♪</div>}
           {syncing && (
             <div className="np-sync" role="status" aria-live="polite">
