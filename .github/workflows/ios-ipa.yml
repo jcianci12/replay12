@@ -15,7 +15,9 @@ on:
 
 jobs:
   unsigned-ipa:
-    runs-on: macos-latest
+    # xcode-27 image: macOS 27 with Xcode 27.x (iOS 27 SDK). macos-latest only has
+    # Xcode 26.x, which triggers ITMS-90725 (Apple requires the iOS 27 SDK from April 2027).
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
@@ -64,7 +66,7 @@ jobs:
           if-no-files-found: error
 
   testflight:
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
@@ -73,13 +75,17 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Select newest Xcode
+      - name: Select newest stable Xcode
         run: |
           ls -d /Applications/Xcode*.app || true
-          newest=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
-          echo "Selecting $newest"
-          sudo xcode-select -s "$newest/Contents/Developer"
+          # Prefer a stable Xcode (skip betas / release candidates) so the upload
+          # matches the image default; fall back to the newest of any kind.
+          stable=$(ls -d /Applications/Xcode*.app | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -n 1 || true)
+          if [ -z "$stable" ]; then stable=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1); fi
+          echo "Selecting $stable"
+          sudo xcode-select -s "$stable/Contents/Developer"
           xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
       - run: npm ci
 

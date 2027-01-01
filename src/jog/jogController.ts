@@ -53,6 +53,8 @@ let state: JogClientState = { active: false, busy: false, room: '', peerId: '', 
 let pollGeneration = 0;
 let since = 0;
 let peerSecret = '';
+/** Room code with a /join request in flight (blocks duplicate joins). */
+let joiningRoom = '';
 
 export function jogAudioUrl(room: string, trackId: string): string {
   return `${JOG_BASE}/audio/${encodeURIComponent(room)}/${encodeURIComponent(trackId)}`;
@@ -183,6 +185,11 @@ export async function joinJog(roomCode: string, name: string): Promise<void> {
     emit({ error: 'Enter a room code.' });
     return;
   }
+  // A cold start from a QR link delivers the URL twice (appUrlOpen + getLaunchUrl)
+  // and the Join button can be tapped twice: never join the same room twice.
+  if (state.active && state.room === code) return;
+  if (joiningRoom === code) return;
+  joiningRoom = code;
   emit({ busy: true, error: null });
   try {
     const r = await postJson('/join', { room: code, name });
@@ -195,6 +202,8 @@ export async function joinJog(roomCode: string, name: string): Promise<void> {
     const msg = e instanceof Error ? e.message : String(e);
     logWarn('jog: join failed', { error: msg, room: code });
     emit({ busy: false, error: msg.includes('404') || /not found/i.test(msg) ? 'Room not found. Check the code.' : msg });
+  } finally {
+    if (joiningRoom === code) joiningRoom = '';
   }
 }
 
