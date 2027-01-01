@@ -36,6 +36,11 @@ def _jog_public(room):
     }
 
 
+def _jog_check_secret(room, peer, secret):
+    info = room["peers"].get(peer) if room else None
+    return bool(info and secret and info.get("secret") == secret)
+
+
 def _jog_new_code():
     while True:
         code = "".join(secrets.choice(JOG_CODE_ALPHABET) for _ in range(5))
@@ -57,8 +62,11 @@ def _jog_cleanup(now):
 class Handler(BaseHTTPRequestHandler):
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Range, X-Jog-Peer, X-Jog-Secret",
+        )
+        self.send_header("Access-Control-Allow-Methods", "POST, PUT, GET, OPTIONS")
 
     def _send(self, code, body=b"", ctype="application/json"):
         self.send_response(code)
@@ -69,41 +77,128 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
+    def _send_media(self, data, ctype):
+        """Serve a transient relay buffer with HTTP Range support."""
+        rng = self.headers.get("Range") or ""
+        start, end = 0, len(data) - 1
+        status = 200
+        m = None
+        if rng.startswith("bytes="):
+            m = rng[6:].split(",")[0].strip()
+        if m and "-" in m:
+            a, b = m.split("-", 1)
+            try:
+                if a == "":
+                    start = max(0, len(data) - int(b))
+                else:
+                    start = int(a)
+                    end = int(b) if b else len(data) - 1
+            except ValueError:
+                start, end = 0, len(data) - 1
+            start = max(0, min(start, len(data) - 1))
+            end = max(start, min(end, len(data) - 1))
+            status = 206
+        chunk = data[start : end + 1]
+        self.send_response(status)
+        self._cors()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        self.send_header("Content-Length", str(len(chunk)))
+        self.end_headers()
+        try:
+            self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _handle_jog_upload(self, kind, code, track):
+        max_bytes = 60 * 1024 * 1024 if kind == "audio" else 2 * 1024 * 1024
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0 or length > max_bytes:
+            self._send(
+                413, json.dumps({"error": "bad size", "max": max_bytes}).encode()
+            )
+            return
+        peer = self.headers.get("X-Jog-Peer") or ""
+        secret = self.headers.get("X-Jog-Secret") or ""
+        ctype = self.headers.get("Content-Type") or (
+            "audio/mpeg" if kind == "audio" else "image/jpeg"
+        )
+        payload = self.rfile.read(length)
+        now = time.time()
+        with JOG_COND:
+            room = JOG_ROOMS.get(code)
+            if not room:
+                self._send(404, b'{"error":"room not found"}')
+                return
+            if not _jog_check_secret(room, peer, secret):
+                self._send(403, b'{"error":"bad peer secret"}')
+                return
+            room[kind] = {
+                "id": track,
+                "data": payload,
+                "contentType": ctype.split(";")[0],
+                "lastSeen": now,
+            }
+            room["peers"][peer]["lastSeen"] = now
+            JOG_COND.notify_all()
+        self._send(200, json.dumps({"ok": True, "size": len(payload)}).encode())
+
     def _handle_jog(self, path, data):
         now = time.time()
         if path == "/jog/create":
             name = str(data.get("name") or "Host")[:40]
             pid = secrets.token_hex(6)
+            secret = secrets.token_hex(10)
             with JOG_COND:
                 _jog_cleanup(now)
                 code = _jog_new_code()
                 JOG_ROOMS[code] = {
                     "version": 0,
                     "state": None,
-                    "peers": {pid: {"name": name, "lastSeen": now}},
+                    "peers": {pid: {"name": name, "lastSeen": now, "secret": secret}},
+                    "audio": None,
+                    "art": None,
                     "created": now,
                 }
-                payload = {"room": code, "peerId": pid, **_jog_public(JOG_ROOMS[code])}
+                payload = {
+                    "room": code,
+                    "peerId": pid,
+                    "secret": secret,
+                    **_jog_public(JOG_ROOMS[code]),
+                }
             self._send(200, json.dumps(payload).encode())
             return
         if path == "/jog/join":
             code = str(data.get("room") or "").upper().strip()
             name = str(data.get("name") or "Guest")[:40]
             pid = secrets.token_hex(6)
+            secret = secrets.token_hex(10)
             with JOG_COND:
                 _jog_cleanup(now)
                 room = JOG_ROOMS.get(code)
                 if not room:
                     self._send(404, json.dumps({"error": "room not found"}).encode())
                     return
-                room["peers"][pid] = {"name": name, "lastSeen": now}
+                room["peers"][pid] = {"name": name, "lastSeen": now, "secret": secret}
                 JOG_COND.notify_all()
-                payload = {"room": code, "peerId": pid, **_jog_public(room)}
+                payload = {
+                    "room": code,
+                    "peerId": pid,
+                    "secret": secret,
+                    **_jog_public(room),
+                }
             self._send(200, json.dumps(payload).encode())
             return
         if path == "/jog/action":
             code = str(data.get("room") or "").upper().strip()
             pid = str(data.get("peerId") or "")
+            secret = str(data.get("secret") or "")
             action = str(data.get("action") or "").strip()
             if not code or not action:
                 self._send(400, b'{"error":"room and action required"}')
@@ -114,25 +209,40 @@ class Handler(BaseHTTPRequestHandler):
                 pos = 0.0
             if not (0 <= pos < 86_400_000):
                 pos = 0.0
+            meta = data.get("meta") if isinstance(data.get("meta"), dict) else None
             with JOG_COND:
                 room = JOG_ROOMS.get(code)
                 if not room:
                     self._send(404, json.dumps({"error": "room not found"}).encode())
                     return
-                if pid and pid in room["peers"]:
-                    room["peers"][pid]["lastSeen"] = now
-                elif pid:
-                    room["peers"][pid] = {"name": "Guest", "lastSeen": now}
+                if not _jog_check_secret(room, pid, secret):
+                    self._send(403, b'{"error":"bad peer secret"}')
+                    return
+                room["peers"][pid]["lastSeen"] = now
+                track_id = str(data.get("trackId") or "")
                 room["version"] += 1
                 state = {
                     "action": action,
-                    "trackId": str(data.get("trackId") or ""),
+                    "trackId": track_id,
                     "position": pos,
                     "playing": bool(data.get("playing")),
                     "peerId": pid,
+                    "meta": meta,
+                    "hasArt": bool(
+                        room.get("art") and room["art"].get("id") == track_id
+                    ),
                     "serverTime": time.time(),
                     "version": room["version"],
                 }
+                # Transient buffers: drop the moment the track changes or playback stops.
+                if action == "stop" or not track_id:
+                    room["audio"] = None
+                    room["art"] = None
+                else:
+                    if room.get("audio") and room["audio"].get("id") != track_id:
+                        room["audio"] = None
+                    if room.get("art") and room["art"].get("id") != track_id:
+                        room["art"] = None
                 room["state"] = state
                 JOG_COND.notify_all()
                 payload = _jog_public(room)
@@ -159,6 +269,26 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         if path.startswith("/health"):
             self._send(200, b'{"ok":true}')
+            return
+        if path.startswith("/jog/audio/") or path.startswith("/jog/art/"):
+            parts = path.strip("/").split("/")
+            # /jog/audio/<room>/<track> or /jog/art/<room>/<track>
+            if len(parts) != 4:
+                self._send(404, b'{"error":"not found"}')
+                return
+            kind, code, track = parts[1], parts[2].upper(), parts[3]
+            with JOG_COND:
+                room = JOG_ROOMS.get(code)
+                item = room.get(kind) if room else None
+                if not room or not item or item.get("id") != track:
+                    self._send(404, b'{"error":"no audio"}')
+                    return
+                item["lastSeen"] = time.time()
+                data = item["data"]
+                ctype = item.get("contentType") or (
+                    "audio/mpeg" if kind == "audio" else "image/jpeg"
+                )
+                self._send_media(data, ctype)
             return
         if path == "/jog/state":
             qs = parse_qs(parsed.query)
@@ -228,6 +358,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        if path.startswith("/jog/audio/") or path.startswith("/jog/art/"):
+            parts = path.strip("/").split("/")
+            if len(parts) != 4:
+                self._send(404, b'{"error":"not found"}')
+                return
+            self._handle_jog_upload(parts[1], parts[2].upper(), parts[3])
+            return
         if path.startswith("/jog/"):
             try:
                 length = int(self.headers.get("Content-Length", "0"))

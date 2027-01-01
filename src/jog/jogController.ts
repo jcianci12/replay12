@@ -5,6 +5,14 @@
  * and everyone else applies it. No host, first press wins.
  */
 import { logInfo, logWarn } from '../logging/logger';
+import { WmpMedia } from '../wmp/model';
+
+export interface JogMeta {
+  title: string;
+  artist?: string;
+  album?: string;
+  duration?: number;
+}
 
 export interface JogAction {
   action: 'play' | 'pause' | 'seek' | 'stop' | 'track';
@@ -12,6 +20,9 @@ export interface JogAction {
   /** Playback position in ms at serverTime. */
   position: number;
   playing: boolean;
+  /** Track metadata relayed by the peer that started the track. */
+  meta?: JogMeta | null;
+  hasArt?: boolean;
   /** Seconds since epoch (server clock). */
   serverTime: number;
   version: number;
@@ -41,6 +52,65 @@ const listeners = new Set<(s: JogClientState) => void>();
 let state: JogClientState = { active: false, busy: false, room: '', peerId: '', peers: 0, error: null };
 let pollGeneration = 0;
 let since = 0;
+let peerSecret = '';
+
+export function jogAudioUrl(room: string, trackId: string): string {
+  return `${JOG_BASE}/audio/${encodeURIComponent(room)}/${encodeURIComponent(trackId)}`;
+}
+
+export function jogArtUrl(room: string, trackId: string): string {
+  return `${JOG_BASE}/art/${encodeURIComponent(room)}/${encodeURIComponent(trackId)}`;
+}
+
+/**
+ * Uploads the current track (and cover art) to the relay's transient memory
+ * buffer so listeners can stream it without access to the library server.
+ * The relay drops the buffer on the next track/stop/room close.
+ */
+export async function publishTrackToRelay(media: WmpMedia): Promise<boolean> {
+  if (!state.active || !JOG_BASE || !media.sourceUrl) return false;
+  const room = state.room;
+  try {
+    const srcRes = await fetch(media.sourceUrl);
+    if (!srcRes.ok) throw new Error(`source HTTP ${srcRes.status}`);
+    const audioBlob = await srcRes.blob();
+    const up = await fetch(jogAudioUrl(room, media.id), {
+      method: 'POST',
+      headers: {
+        'Content-Type': audioBlob.type || 'audio/mpeg',
+        'X-Jog-Peer': state.peerId,
+        'X-Jog-Secret': peerSecret,
+      },
+      body: audioBlob,
+    });
+    if (!up.ok) throw new Error(`audio upload HTTP ${up.status}`);
+    logInfo('jog: audio relayed', { trackId: media.id, bytes: audioBlob.size, type: audioBlob.type });
+    if (media.imageUrl) {
+      try {
+        const artRes = await fetch(media.imageUrl);
+        if (artRes.ok) {
+          const artBlob = await artRes.blob();
+          const artUp = await fetch(jogArtUrl(room, media.id), {
+            method: 'POST',
+            headers: {
+              'Content-Type': artBlob.type || 'image/jpeg',
+              'X-Jog-Peer': state.peerId,
+              'X-Jog-Secret': peerSecret,
+            },
+            body: artBlob,
+          });
+          if (artUp.ok) logInfo('jog: art relayed', { trackId: media.id, bytes: artBlob.size });
+        }
+      } catch (e) {
+        logWarn('jog: art relay failed', { error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return true;
+  } catch (e) {
+    logWarn('jog: audio relay failed', { error: e instanceof Error ? e.message : String(e) });
+    return false;
+  }
+}
 
 function emit(next: Partial<JogClientState>): void {
   state = { ...state, ...next };
@@ -92,6 +162,7 @@ export async function startJog(name: string): Promise<void> {
   try {
     const r = await postJson('/create', { name });
     since = r.version ?? 0;
+    peerSecret = r.secret || '';
     emit({ active: true, busy: false, room: r.room, peerId: r.peerId, peers: r.peers ?? 1, error: null });
     logInfo('jog: room created', { room: r.room, peers: r.peers });
     startPolling();
@@ -116,6 +187,7 @@ export async function joinJog(roomCode: string, name: string): Promise<void> {
   try {
     const r = await postJson('/join', { room: code, name });
     since = 0; // let the first poll deliver the latest room state
+    peerSecret = r.secret || '';
     emit({ active: true, busy: false, room: r.room, peerId: r.peerId, peers: r.peers ?? 1, error: null });
     logInfo('jog: joined room', { room: r.room, peers: r.peers });
     startPolling();
@@ -133,7 +205,7 @@ export async function leaveJog(): Promise<void> {
   emit({ active: false, busy: false, room: '', peerId: '', peers: 0, error: null });
   if (JOG_BASE && room && peerId) {
     try {
-      await postJson('/leave', { room, peerId });
+      await postJson('/leave', { room, peerId, secret: peerSecret });
     } catch {
       /* best effort */
     }
@@ -142,16 +214,21 @@ export async function leaveJog(): Promise<void> {
 }
 
 /** Broadcast a local playback action (play/pause/seek/stop/track). */
-export async function broadcastJog(action: JogAction['action'], overrides?: Partial<Pick<JogAction, 'trackId' | 'position' | 'playing'>>): Promise<void> {
+export async function broadcastJog(
+  action: JogAction['action'],
+  overrides?: Partial<Pick<JogAction, 'trackId' | 'position' | 'playing'>> & { meta?: JogMeta },
+): Promise<void> {
   if (!state.active || !JOG_BASE) return;
   const base = callbacks?.getActionBase() ?? { trackId: '', position: 0, playing: false };
   const body = {
     room: state.room,
     peerId: state.peerId,
+    secret: peerSecret,
     action,
     trackId: overrides?.trackId ?? base.trackId,
     position: Math.max(0, Math.round(overrides?.position ?? base.position)),
     playing: overrides?.playing ?? base.playing,
+    meta: overrides?.meta ?? null,
   };
   try {
     const r = await postJson('/action', body);
