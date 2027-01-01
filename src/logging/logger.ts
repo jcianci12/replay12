@@ -195,6 +195,7 @@ export function installLogging(): void {
     });
   });
   document.addEventListener('visibilitychange', () => {
+    push('info', 'visibility', { state: document.visibilityState });
     if (document.visibilityState === 'hidden') void flushLogs();
   });
   window.addEventListener('pagehide', () => void flushLogs());

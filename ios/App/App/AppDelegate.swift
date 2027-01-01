@@ -17,6 +17,20 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         } catch {
             NSLog("Replay12: AVAudioSession setup failed: \(error)")
         }
+        application.beginReceivingRemoteControlEvents()
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            NSLog("Replay12: audio interruption type=\(type.rawValue)")
+            if type == .ended {
+                // Resume the playback session; the web layer resumes the track.
+                try? AVAudioSession.sharedInstance().setActive(true)
+            }
+        }
         return true
     }
 

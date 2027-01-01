@@ -185,6 +185,16 @@ function getAudio(): HTMLAudioElement {
   if (!audio) {
     audio = new Audio();
     audio.preload = 'auto';
+    // Keep the element in the document: iOS/WebKit is much more reliable about
+    // continuing playback of a media element that is part of the page when the
+    // app goes to the background (and lock-screen artwork needs it too).
+    try {
+      audio.style.display = 'none';
+      audio.setAttribute('playsinline', '');
+      document.body.appendChild(audio);
+    } catch {
+      /* no document yet (tests) */
+    }
     const storedVol = Number(localStorage.getItem(VOLUME_KEY));
     audio.volume = isFinite(storedVol) && storedVol >= 0 && storedVol <= 1 ? storedVol : 0.8;
   }
@@ -337,6 +347,8 @@ export function initAudioEvents(): void {
     useWmp.setState(useWmp.getState().sync ? { sync: null, playState: WMPPlayState.wmppsPlaying } : { playState: WMPPlayState.wmppsPlaying });
   });
   a.addEventListener('stalled', () => logWarn('audio stalled', { time: Math.round(a.currentTime * 1000) }));
+  // Background diagnostics: did iOS pause the element itself, or did the app?
+  a.addEventListener('pause', () => logInfo('audio pause event', { time: Math.round(a.currentTime * 1000), visible: document.visibilityState }));
   a.addEventListener('emptied', () => logInfo('audio emptied', {}));
   a.addEventListener('timeupdate', () => {
     useWmp.setState({ position: Math.round(a.currentTime * 1000) });

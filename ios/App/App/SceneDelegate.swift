@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import AVFoundation
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -12,6 +13,25 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+    }
+
+    // Background audio: with a UIScene lifecycle the AppDelegate background
+    // callbacks do not fire, so re-arm the playback audio session here.
+    private func activatePlaybackSession() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            NSLog("Replay12: AVAudioSession activate failed: \(error)")
+        }
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        activatePlaybackSession()
+    }
+
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        activatePlaybackSession()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
