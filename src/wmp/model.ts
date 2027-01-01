@@ -88,7 +88,7 @@ export function formatDuration(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-export type AudioSortKey = 'name' | 'artist' | 'album' | 'genre' | 'year' | 'duration' | 'playCount';
+export type AudioSortKey = 'name' | 'artist' | 'album' | 'genre' | 'year' | 'duration' | 'playCount' | 'rating';
 
 export function sortValue(m: WmpMedia, key: AudioSortKey): string | number {
   switch (key) {
@@ -99,5 +99,6 @@ export function sortValue(m: WmpMedia, key: AudioSortKey): string | number {
     case 'year': return Number(getItemInfo(m, A.year)) || 0;
     case 'duration': return m.duration;
     case 'playCount': return Number(getItemInfo(m, A.playCount)) || 0;
+    case 'rating': return Number(getItemInfo(m, A.userRating)) || 0;
   }
 }

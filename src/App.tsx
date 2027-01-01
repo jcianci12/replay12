@@ -711,7 +711,7 @@ function SongsView() {
   const list = useFilteredTracks();
   const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
   const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
-  const cols = useColumnWidths('songs', 7, [200, 60, 150, 160, 100, 56, 60]);
+  const cols = useColumnWidths('songs', 8, [190, 56, 68, 150, 160, 100, 56, 60]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
   // WMP12 "Matches in your library for 'X'" counts, across the whole library.
@@ -748,6 +748,7 @@ function SongsView() {
         cols={[
           { label: `Title${sortedMark('name')}`, onClick: () => setSort('name') },
           { label: `Length${sortedMark('duration')}`, num: true, onClick: () => setSort('duration') },
+          { label: `Rating${sortedMark('rating')}`, title: 'Rating (WMP12 "Rating" column)', onClick: () => setSort('rating') },
           { label: `Artist${sortedMark('artist')}`, onClick: () => setSort('artist') },
           { label: `Album${sortedMark('album')}`, onClick: () => setSort('album') },
           { label: `Genre${sortedMark('genre')}`, onClick: () => setSort('genre') },
@@ -791,6 +792,7 @@ function SongsView() {
               >
                 <div className="cell ellipsis">{t.name}</div>
                 <div className="num">{formatDuration(t.duration)}</div>
+                <div><Stars value={Number(getItemInfo(t, A.userRating)) || 0} /></div>
                 <div className="ellipsis">{getItemInfo(t, A.author)}</div>
                 <div className="ellipsis">{getItemInfo(t, A.albumTitle)}</div>
                 <div className="ellipsis">{getItemInfo(t, A.genre)}</div>
@@ -1253,6 +1255,11 @@ function NowPlaying() {
         <div className="np-sub2">
           {getItemInfo(current, A.albumTitle)} {getItemInfo(current, A.year) && `· ${getItemInfo(current, A.year)}`}
         </div>
+        {Number(getItemInfo(current, A.userRating)) > 0 && (
+          <div className="np-stars" title="Rating">
+            <Stars value={Number(getItemInfo(current, A.userRating)) || 0} />
+          </div>
+        )}
         <div className="np-progress">
           <div className="np-progress-fill" style={{ width: `${pct}%` }} />
         </div>

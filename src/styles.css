@@ -146,7 +146,7 @@ button { font-family: inherit; cursor: pointer; }
 .songs-cols, .artist-cols, .group-cols, .pl-cols { background-color: transparent; }
 .listbody.simple { overflow: auto; }
 
-.songs-cols { display: grid; grid-template-columns: 3fr 70px 2fr 2fr 1.2fr 60px 55px; gap: 8px; align-items: center; }
+.songs-cols { display: grid; grid-template-columns: 3fr 64px 66px 2fr 2fr 1.2fr 56px 52px; gap: 8px; align-items: center; }
 .group-cols { display: grid; grid-template-columns: 2fr 2fr 80px; gap: 8px; align-items: center; }
 .pl-cols { display: grid; grid-template-columns: 3fr 1fr; gap: 8px; align-items: center; }
 
@@ -475,3 +475,7 @@ body.kbd-open .connect-form { gap: 6px; }
 }
 .np-sync .spinner { width: 26px; height: 26px; border-width: 3px; }
 .trbtn .spinner { border-color: rgba(0, 0, 0, 0.2); border-top-color: #1d4e78; }
+
+/* Rating stars in Now Playing (shown when the track has a rating). */
+.np-stars { margin-top: 6px; }
+.np-stars .stars { font-size: 14px; }
