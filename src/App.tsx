@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Browser } from '@capacitor/browser';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { Keyboard } from '@capacitor/keyboard';
 import { initAudioEvents, useWmp } from './wmp/player';
 import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
@@ -361,10 +362,15 @@ function TitleBar({ side }: { side: 'library' | 'nowplaying' }) {
         <input
           ref={searchRef}
           className="search"
+          type="search"
+          enterKeyHint="search"
           placeholder="Search library"
           title="Search the current view (Ctrl+E). Try artist:Dylan, rating:4 OR rating:5, genre:Rock"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          }}
         />
       )}
       <button className="btn-small" onClick={() => void refreshLibrary()} title="Refresh library from server">↻</button>
@@ -1138,6 +1144,38 @@ export default function App() {
     const dark = view === 'nowplaying';
     void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {});
   }, [view]);
+
+  // Keyboard-aware phone layout: body.kbd-open hides sidebar/transport/title-bar
+  // clutter (see styles.css) so the list or dialog gets the space above the
+  // keyboard. Native keyboard events drive it on device; focusin/focusout cover web.
+  useEffect(() => {
+    const open = () => document.body.classList.add('kbd-open');
+    const close = () => document.body.classList.remove('kbd-open');
+    const handles: { remove: () => void }[] = [];
+    if (Capacitor.isNativePlatform()) {
+      void Keyboard.addListener('keyboardWillShow', open).then((h) => handles.push(h));
+      void Keyboard.addListener('keyboardWillHide', close).then((h) => handles.push(h));
+    }
+    const onFocus = (e: FocusEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) open();
+    };
+    const onBlur = () => close();
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', onBlur);
+    return () => {
+      for (const h of handles) {
+        try {
+          h.remove();
+        } catch {
+          /* ignore */
+        }
+      }
+      document.removeEventListener('focusin', onFocus);
+      document.removeEventListener('focusout', onBlur);
+      close();
+    };
+  }, []);
 
   // Near-realtime fallback for Plex and dropped WebSockets: check the cache age
   // every minute while the app is visible, and immediately on returning to foreground.
