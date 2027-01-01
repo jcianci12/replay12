@@ -115,7 +115,9 @@ function cacheKey(session: Session): string {
 }
 
 /** Near-realtime freshness window for the device library cache. */
-const STALE_MS = 2 * 60 * 1000;
+// The library cache is a full snapshot; refetching 6900 tracks over a slow link
+// stalled playback in testing (26-37 s page loads). Refresh only when old.
+const STALE_MS = 30 * 60 * 1000;
 let refreshInFlight: Promise<void> | null = null;
 
 /** Fetches the library from the server, saves it to IndexedDB and updates the store. */
@@ -708,6 +710,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
   refreshIfStale: async () => {
     const st = get();
     if (!st.session || refreshInFlight) return;
+    if (st.current) return; // never refetch the library while something is playing
     if (st.librarySavedAt && Date.now() - st.librarySavedAt < STALE_MS) return;
     logInfo('library stale on tick; refreshing', { ageMins: st.librarySavedAt ? Math.round((Date.now() - st.librarySavedAt) / 60000) : null });
     await refreshLibraryFromServer(st.session, st.tracks.length > 0);
@@ -814,7 +817,12 @@ export const useWmp = create<WmpState>()((set, get) => ({
     } else {
       a.pause();
       if (!applyingRemoteJog) {
-        void broadcastJog('pause', { trackId: st.current.id, position: Math.round(a.currentTime * 1000), playing: false });
+        void broadcastJog('pause', {
+          trackId: st.current.id,
+          position: Math.round(a.currentTime * 1000),
+          playing: false,
+          meta: jogMetaFor(st.current),
+        });
       }
     }
   },
@@ -900,7 +908,10 @@ export const useWmp = create<WmpState>()((set, get) => ({
     a.currentTime = Math.max(0, Math.min(1, fraction)) * a.duration;
     const pos = Math.round(a.currentTime * 1000);
     set({ position: pos });
-    if (!applyingRemoteJog) void broadcastJog('seek', { position: pos, playing: !a.paused });
+    if (!applyingRemoteJog) {
+      const cur = get().current;
+      void broadcastJog('seek', { position: pos, playing: !a.paused, meta: cur ? jogMetaFor(cur) : undefined });
+    }
   },
 
   setVolume: (v) => {

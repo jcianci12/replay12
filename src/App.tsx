@@ -491,7 +491,18 @@ function JogControl() {
   const [qrUrl, setQrUrl] = useState('');
   const [scanning, setScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState('');
+  // Set when the user joins (QR link, scan, Join button): close the dialog once the
+  // room is active so the player is visible on a phone. Starting a jog keeps it open
+  // because the host needs the room code and QR.
+  const closeOnJoin = useRef(false);
   useEffect(() => subscribeJog(setJog), []);
+  useEffect(() => {
+    if (jog.active && closeOnJoin.current) {
+      closeOnJoin.current = false;
+      setOpen(false);
+      setScanMsg('');
+    }
+  }, [jog.active]);
   useEffect(() => {
     if (!name && session?.username) setName(session.username);
   }, [session, name]);
@@ -501,11 +512,11 @@ function JogControl() {
       const room = (ev as CustomEvent<{ room?: string }>).detail?.room;
       if (!room) return;
       const code = room.toUpperCase();
-      setOpen(true);
       setCode(code);
-      if (!getJogState().active) {
-        void joinJog(code, (name || session?.username || 'Listener').trim());
-      }
+      if (getJogState().active && getJogState().room === code) return;
+      closeOnJoin.current = true;
+      setOpen(true);
+      void joinJog(code, (name || session?.username || 'Listener').trim());
     };
     window.addEventListener('replay12:jog', onDeepLink);
     return () => window.removeEventListener('replay12:jog', onDeepLink);
@@ -531,6 +542,7 @@ function JogControl() {
   const listenerName = name.trim() || 'Listener';
   const join = (e: React.FormEvent) => {
     e.preventDefault();
+    closeOnJoin.current = true;
     void joinJog(code, listenerName);
   };
   const extractRoom = (raw: string): string | null => {
@@ -561,6 +573,7 @@ function JogControl() {
         return;
       }
       setCode(room);
+      closeOnJoin.current = true;
       await joinJog(room, listenerName);
     } catch (e) {
       setScanMsg('Scan failed: ' + (e instanceof Error ? e.message : String(e)));

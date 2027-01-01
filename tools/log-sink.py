@@ -234,8 +234,12 @@ class Handler(BaseHTTPRequestHandler):
                     "serverTime": time.time(),
                     "version": room["version"],
                 }
-                # Transient buffers: drop the moment the track changes or playback stops.
-                if action == "stop" or not track_id:
+                # Transient buffers: drop the moment the track changes, or when an
+                # action carries no track. A stop keeps them: a listener pressing
+                # stop used to wipe the host's audio, and a resume reuses the buffer.
+                if action == "stop":
+                    pass
+                elif not track_id:
                     room["audio"] = None
                     room["art"] = None
                 else:

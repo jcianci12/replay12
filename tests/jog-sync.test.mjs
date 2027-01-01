@@ -206,7 +206,7 @@ test('relay: listener skip request reaches the peer that owns the queue', async 
   assert.equal(guestSeesTrack.state.meta.title, 'Track B');
 });
 
-test('relay: stop clears the relay buffer and reaches the listener', async (t) => {
+test('relay: stop reaches the listener, keeps the buffer for resume, next track replaces it', async (t) => {
   if (OFFLINE) return t.skip('JOG_OFFLINE=1');
   if (!(await relayReachable())) return t.skip(`relay not reachable at ${BASE}`);
   const { host, guest } = await twoPeers();
@@ -220,6 +220,19 @@ test('relay: stop clears the relay buffer and reaches the listener', async (t) =
   assert.equal(seen.version, stopped.version);
   assert.equal(seen.state.playing, false);
 
-  const audio = await fetchAudio(guest, 'trackA');
-  assert.equal(audio.status, 404, 'stop releases the transient buffer');
+  // A listener pressing stop used to wipe the host's audio; the buffer stays so a
+  // resume (or the host's next play) can reuse it.
+  const keptAudio = await fetchAudio(guest, 'trackA');
+  assert.equal(keptAudio.status, 200, 'stop keeps the transient buffer');
+
+  const resumed = await act(host, { action: 'play', trackId: 'trackA', position: 5000, playing: true, meta: meta('Track A') });
+  const back = await waitForState(guest, stopped.version, (st) => st?.action === 'play');
+  assert.equal(back.version, resumed.version);
+  assert.equal(back.state.trackId, 'trackA');
+
+  // Changing track still releases the old buffer.
+  await uploadAudio(host, 'trackB', trackBytes(2048, 0x42));
+  await act(host, { action: 'play', trackId: 'trackB', position: 0, playing: true, meta: meta('Track B') });
+  const oldAudio = await fetchAudio(guest, 'trackA');
+  assert.equal(oldAudio.status, 404, 'the old track is released when the track changes');
 });
