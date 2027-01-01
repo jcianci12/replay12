@@ -6,7 +6,7 @@ Replay 12 brings back the dense, fast, blue-chrome media player layout people ac
 
 ![Replay 12](assets/play/feature-graphic-1024x500.png)
 
-> **Status:** pre-release. Android release build is ready for Google Play internal testing; iOS installs on device from CI builds. App store submission is in progress.
+> **Status:** pre-release. iPhone builds are on **TestFlight** (join via https://github.com/jcianci12/replay12 or the TestFlight invite); Android release build is ready for Google Play internal testing. App store submission is in progress.
 
 ## Why Replay 12
 
