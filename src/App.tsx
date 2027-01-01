@@ -317,7 +317,13 @@ function ConnectDialog() {
               <button type="button" className="btn-small" onClick={closeConnect}>Back</button>
             </>
           ) : (
-            <span className="login-note">Third-party player. Not affiliated with Microsoft, Plex or Jellyfin.</span>
+            <>
+              <button type="button" className="btn-small" onClick={() => closeConnect()} title="Continue without a library (Jog listen-only)">
+                Skip — Jog only
+              </button>
+              <span className="dialog-spacer" />
+              <span className="login-note">Third-party player. Not affiliated with Microsoft, Plex or Jellyfin.</span>
+            </>
           )}
         </div>
       </div>

@@ -580,9 +580,9 @@ export const useWmp = create<WmpState>()((set, get) => ({
   },
 
   openConnect: () => set({ connectOpen: true, error: null }),
-  closeConnect: () => {
-    if (get().session) set({ connectOpen: false, error: null });
-  },
+  // Closing without a session is allowed so a listener with no library can
+  // still reach the Jog button ("listen only").
+  closeConnect: () => set({ connectOpen: false, error: null }),
 
   loadLibrary: async () => {
     const session = get().session;
