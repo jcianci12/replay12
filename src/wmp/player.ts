@@ -15,6 +15,8 @@ import {
   jogAudioUrl,
   leaveJog,
   publishTrackToRelay,
+  jogRelayNow,
+  jogRoomVersion,
   type JogAction,
   type JogMeta,
 } from '../jog/jogController';
@@ -431,8 +433,13 @@ function jogTrackStarted(media: WmpMedia, position = 0): void {
   void (async () => {
     const ok = await publishTrackToRelay(media);
     if (!getJogState().active) return;
+    // The upload takes seconds and playback starts immediately: broadcast where
+    // the audio actually is now, not where it was when the upload began.
+    const a = getAudio();
+    const livePos =
+      useWmp.getState().current?.id === media.id && !a.paused ? Math.round(a.currentTime * 1000) : position;
     relayedTrackId = ok ? media.id : '';
-    await broadcastJog('play', { trackId: media.id, position, playing: true, meta });
+    await broadcastJog('play', { trackId: media.id, position: livePos, playing: true, meta });
   })();
 }
 
@@ -456,7 +463,7 @@ function applyRelayedTrack(room: string, target: WmpMedia, st: JogAction): void 
     applyingRemoteJog = true;
     try {
       const s2 = useWmp.getState();
-      const expected = expectedPositionMs(st, Date.now(), st.meta?.duration);
+      const expected = expectedPositionMs(st, jogRelayNow(), st.meta?.duration);
       let queue = s2.queue;
       let queueIndex = queue.findIndex((t) => t.id === target.id);
       if (queueIndex < 0) {
@@ -475,12 +482,15 @@ function applyRelayedTrack(room: string, target: WmpMedia, st: JogAction): void 
   })();
 }
 
+/** Last state received from another peer (used for periodic drift correction). */
+let lastRemoteState: JogAction | null = null;
+
 /** Applies a room state broadcast by another listener. */
 function applyRemoteJog(st: JogAction): void {
   if (applyingRemoteJog) return;
   const s = useWmp.getState();
   const a = getAudio();
-  const expected = expectedPositionMs(st, Date.now(), st.meta?.duration);
+  const expected = expectedPositionMs(st, jogRelayNow(), st.meta?.duration);
   applyingRemoteJog = true;
   try {
     // Another peer asked to skip. Only the peer that owns the queue (more than one
@@ -559,6 +569,7 @@ function applyRemoteJog(st: JogAction): void {
     }
     // Same track: pause, or play and correct drift over 1.5 s.
     remoteApplySeq++;
+    lastRemoteState = st;
     relayedTrackId = jogRoom ? st.trackId : relayedTrackId;
     if (!st.playing) {
       if (!a.paused) a.pause();
@@ -570,6 +581,26 @@ function applyRemoteJog(st: JogAction): void {
   } finally {
     applyingRemoteJog = false;
   }
+}
+
+// While the room plays, re-check our position against the room state every 4 s.
+// The relay long-poll only returns on change (or after 20 s), which let a listener
+// drift for tens of seconds after a slow track switch.
+if (typeof window !== 'undefined') {
+  window.setInterval(() => {
+    const rst = lastRemoteState;
+    if (!rst || applyingRemoteJog || !getJogState().active) return;
+    if (rst.version !== jogRoomVersion()) return; // a newer local action superseded it
+    if (rst.action === 'stop' || rst.action === 'next' || rst.action === 'prev') return;
+    if (useWmp.getState().current?.id !== rst.trackId) return;
+    const a = getAudio();
+    const expected = expectedPositionMs(rst, jogRelayNow(), rst.meta?.duration);
+    if (rst.playing && a.paused) a.play().catch(() => undefined);
+    if (needsSeek(a.currentTime * 1000, expected)) {
+      logInfo('jog: drift corrected', { drift: Math.round(a.currentTime * 1000 - expected) });
+      seekAudioTo(expected);
+    }
+  }, 4000);
 }
 
 export const useWmp = create<WmpState>()((set, get) => ({

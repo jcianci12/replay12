@@ -31,6 +31,18 @@ export function needsSeek(localMs: number, expectedMs: number, toleranceMs: numb
   return Math.abs(localMs - expectedMs) > toleranceMs;
 }
 
+/**
+ * Exponentially smoothed clock offset between the relay and this device, in ms
+ * (sample = localNow - relayNow). A skew here shifts every remote seek by the
+ * same amount, so it is measured from the relay's own serverTime instead of
+ * trusting the device clock.
+ */
+export function smoothOffset(current: number | null, sample: number, alpha = 0.25): number {
+  if (!isFinite(sample)) return current === null || !isFinite(current) ? 0 : current;
+  if (current === null || !isFinite(current)) return sample;
+  return current * (1 - alpha) + sample * alpha;
+}
+
 /** Clamp a seek fraction (0..1) as used by the player's seek bar. */
 export function clampFraction(fraction: number): number {
   if (!isFinite(fraction)) return 0;

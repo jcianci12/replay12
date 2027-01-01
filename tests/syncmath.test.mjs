@@ -9,6 +9,7 @@ import {
   clampFraction,
   expectedPositionMs,
   needsSeek,
+  smoothOffset,
 } from '../src/jog/syncMath.ts';
 
 test('expected position advances with the server timestamp while playing', () => {
@@ -49,6 +50,27 @@ test('drift past the tolerance triggers a seek in either direction', () => {
 test('an unloaded or invalid local position always seeks', () => {
   assert.equal(needsSeek(Number.NaN, 10_000), true);
   assert.equal(needsSeek(-1, 10_000), true);
+});
+
+test('clock offset: first sample is taken as-is, later samples are smoothed', () => {
+  assert.equal(smoothOffset(null, 9700), 9700);
+  // 9700 -> 10700 with alpha 0.25 = 9700*0.75 + 10700*0.25 = 9950
+  assert.equal(smoothOffset(9700, 10700, 0.25), 9950);
+  // A bad sample keeps the previous estimate; no samples at all gives 0.
+  assert.equal(smoothOffset(500, NaN), 500);
+  assert.equal(smoothOffset(null, NaN), 0);
+});
+
+test('a relay clock skew is removed by correcting the reference clock', () => {
+  // Relay clock is 10 s behind the device. A seek to 100 s stamped by the relay
+  // at relayTime must map to ~100 s, not 110 s, once offset is applied.
+  const skew = 10_000;
+  const relayTime = 1_700_000_000;
+  const deviceNow = relayTime * 1000 + skew + 2_000; // 2 s after the stamp
+  const relayNow = deviceNow - skew;
+  const state = { position: 100_000, playing: true, serverTime: relayTime };
+  assert.equal(expectedPositionMs(state, deviceNow), 112_000);
+  assert.equal(expectedPositionMs(state, relayNow), 102_000);
 });
 
 test('seek fractions are clamped to the 0..1 range', () => {

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Replay 12 — Jog sync harness</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; background: #07121d; color: #e8f1fb; font: 13px -apple-system, "Segoe UI", Arial, sans-serif; }
+      header { padding: 8px 12px; border-bottom: 1px solid #1d3a55; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      h1 { font-size: 14px; margin: 0 8px 0 0; font-weight: 700; }
+      button { background: #1d4e78; color: #fff; border: 1px solid #2f6a9c; border-radius: 4px; padding: 4px 9px; font-size: 12px; cursor: pointer; }
+      button:hover { background: #26618f; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .room { font-family: ui-monospace, Consolas, monospace; font-size: 16px; letter-spacing: 2px; color: #8fe3a8; }
+      .verdict { margin-left: auto; font-weight: 700; padding: 3px 10px; border-radius: 4px; background: #3a2b2b; color: #ffb4b4; }
+      .verdict.ok { background: #163a26; color: #8fe3a8; }
+      .verdict.warn { background: #3a3316; color: #ffd479; }
+      main { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: #1d3a55; height: calc(100vh - 46px); }
+      .pane { display: flex; flex-direction: column; background: #07121d; min-width: 0; }
+      .bar { padding: 4px 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border-bottom: 1px solid #1d3a55; }
+      .stat { padding: 4px 8px; font-size: 11px; color: #9fc0dc; border-bottom: 1px solid #12293f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      iframe { flex: 1 1 auto; border: 0; width: 100%; min-height: 0; background: #dfeaf7; }
+      .log { padding: 6px 12px; font-size: 11px; color: #9fc0dc; border-top: 1px solid #1d3a55; max-height: 22vh; overflow: auto; white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; }
+      .pass { color: #8fe3a8; }
+      .fail { color: #ff9b9b; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Jog sync harness</h1>
+      <span>Room <span class="room" id="room">—</span></span>
+      <button id="run">Run scripted sync test</button>
+      <button id="reset">Reset jog</button>
+      <span class="verdict" id="verdict">no room</span>
+    </header>
+    <main>
+      <section class="pane">
+        <div class="bar">
+          <b>A</b>
+          <button data-side="A" data-cmd="start-jog">Start a jog</button>
+          <button data-side="A" data-cmd="play-index" data-index="0">Play 1st</button>
+          <button data-side="A" data-cmd="toggle">Play/Pause</button>
+          <button data-side="A" data-cmd="next">Next</button>
+          <button data-side="A" data-cmd="prev">Prev</button>
+          <button data-side="A" data-cmd="seek" data-fraction="0.5">Seek 50%</button>
+          <button data-side="A" data-cmd="stop">Stop</button>
+        </div>
+        <div class="stat" id="statA">waiting…</div>
+        <iframe id="frameA" title="Player A" src="/?harness=1&side=A"></iframe>
+      </section>
+      <section class="pane">
+        <div class="bar">
+          <b>B</b>
+          <button data-side="B" data-cmd="join-jog">Join room</button>
+          <button data-side="B" data-cmd="play-index" data-index="0">Play 1st</button>
+          <button data-side="B" data-cmd="toggle">Play/Pause</button>
+          <button data-side="B" data-cmd="next">Next</button>
+          <button data-side="B" data-cmd="prev">Prev</button>
+          <button data-side="B" data-cmd="seek" data-fraction="0.5">Seek 50%</button>
+          <button data-side="B" data-cmd="stop">Stop</button>
+        </div>
+        <div class="stat" id="statB">waiting…</div>
+        <iframe id="frameB" title="Player B" src="/?harness=1&side=B"></iframe>
+      </section>
+    </main>
+    <div class="log" id="log"></div>
+    <script type="module" src="/src/harness/harness.ts"></script>
+  </body>
+</html>

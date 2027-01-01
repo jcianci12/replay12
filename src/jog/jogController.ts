@@ -5,6 +5,7 @@
  * and everyone else applies it. No host, first press wins.
  */
 import { logInfo, logWarn } from '../logging/logger';
+import { smoothOffset } from './syncMath';
 import { WmpMedia } from '../wmp/model';
 
 export interface JogMeta {
@@ -55,6 +56,29 @@ let since = 0;
 let peerSecret = '';
 /** Room code with a /join request in flight (blocks duplicate joins). */
 let joiningRoom = '';
+/** Smoothed relay clock offset in ms: localNow - relayNow. */
+let clockOffsetMs: number | null = null;
+
+/** Records a relay serverTime (seconds) sample using the local clock. */
+function noteServerTime(serverTime: unknown): void {
+  if (typeof serverTime !== 'number' || !isFinite(serverTime) || serverTime <= 0) return;
+  clockOffsetMs = smoothOffset(clockOffsetMs, Date.now() - serverTime * 1000);
+}
+
+/**
+ * Relay clock in ms since epoch, estimated from serverTime samples. Playback
+ * position maths must use this, not Date.now(): a device/relay clock skew of a
+ * few seconds otherwise shows up as drift on every remote seek.
+ */
+/** Version of the room state this client has seen (bumped on every broadcast). */
+export function jogRoomVersion(): number {
+  return since;
+}
+
+export function jogRelayNow(): number {
+  return clockOffsetMs === null ? Date.now() : Date.now() - clockOffsetMs;
+}
+
 
 export function jogAudioUrl(room: string, trackId: string): string {
   return `${JOG_BASE}/audio/${encodeURIComponent(room)}/${encodeURIComponent(trackId)}`;
@@ -152,6 +176,7 @@ async function postJson(path: string, body: unknown): Promise<any> {
     /* ignore */
   }
   if (!res.ok) throw new Error(json?.error || `relay HTTP ${res.status}`);
+  noteServerTime(json?.serverTime);
   return json;
 }
 
@@ -270,6 +295,7 @@ function startPolling(): void {
         failures = 0;
         const data = await res.json();
         if (gen !== pollGeneration) return;
+        noteServerTime(data.serverTime);
         if (typeof data.peers === 'number') emit({ peers: data.peers });
         if (typeof data.version === 'number' && data.version > since) {
           since = data.version;
