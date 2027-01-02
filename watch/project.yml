@@ -27,6 +27,8 @@ targets:
         # independently of the phone.
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: au.com.tekonline.replay12
         INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
+        # Single-target watch app marker (no WatchKit extension).
+        INFOPLIST_KEY_WKApplication: YES
         INFOPLIST_KEY_CFBundleDisplayName: Replay 12
         INFOPLIST_KEY_CFBundleShortVersionString: "1.0"
         TARGETED_DEVICE_FAMILY: "4"

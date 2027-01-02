@@ -192,7 +192,7 @@ jobs:
             <key>uploadSymbols</key>
             <true/>
             <key>manageAppVersionAndBuildNumber</key>
-            <true/>
+            <false/>
           </dict>
           </plist>
           PLIST
@@ -220,7 +220,8 @@ jobs:
           APP="$RUNNER_TEMP/Replay12.xcarchive/Products/Applications/App.app"
           ls -la "$APP/Watch" || true
           test -d "$APP/Watch/Replay12Watch.app"
-          plutil -p "$APP/Watch/Replay12Watch.app/Info.plist" | grep -E 'WKCompanionAppBundleIdentifier|CFBundleIdentifier|WKWatchOnly' || true
+          plutil -p "$APP/Watch/Replay12Watch.app/Info.plist" | grep -E 'WKCompanionAppBundleIdentifier|CFBundleIdentifier|WKApplication|WKWatchOnly|CFBundleVersion|CFBundleShortVersionString' || true
+          echo "app build: $(plutil -extract CFBundleVersion raw "$APP/Info.plist") watch build: $(plutil -extract CFBundleVersion raw "$APP/Watch/Replay12Watch.app/Info.plist")"
 
       - name: Export and upload to TestFlight
         run: |
