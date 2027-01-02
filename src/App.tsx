@@ -7,7 +7,7 @@ import { Keyboard } from '@capacitor/keyboard';
 import { BarcodeFormat, BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
 import QRCode from 'qrcode';
 import { quickConnectInitiate, quickConnectPoll } from './jellyfin/client';
-import { initAudioEvents, useWmp } from './wmp/player';
+import { initAudioEvents, MenuState, useWmp } from './wmp/player';
 import { createPlaylist, plexLogin, plexTokenAuth } from './backend';
 import { A, AudioSortKey, formatDuration, getItemInfo, sortValue, WmpMedia, WMPPlayState } from './wmp/model';
 import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
@@ -851,7 +851,7 @@ const ALBUM_ART_MAX = 240;
 const ALBUM_ART_DEFAULT = 96;
 
 function AlbumGrid() {
-  const { playTrack, search } = useWmp();
+  const { playTrack, search, openTargetMenu } = useWmp();
   const albums = useAlbumGroups();
   const [artSize, setArtSize] = useState<number>(() => {
     const saved = loadUi<number>('albumArtSize', ALBUM_ART_DEFAULT);
@@ -905,14 +905,28 @@ function AlbumGrid() {
           <div key={letter}>
             <div className="letter-head">{letter}</div>
             <div className="albumgrid">
-              {list.map((a) => (
+              {list.map((a) => {
+                const target = { kind: 'album' as const, key: a.key, name: a.title, count: a.tracks.length };
+                const lp = longPress((x, y) => openTargetMenu(x, y, target));
+                return (
                 <div
                   key={a.key}
                   className="albumtile"
                   draggable
                   onDragStart={(e) => a.tracks[0] && e.dataTransfer.setData(DRAG_MIME, a.tracks[0].id)}
-                  title={`${a.title} — double-click to play`}
-                  onDoubleClick={() => a.tracks[0] && playTrack(a.tracks[0], a.tracks)}
+                  title={`${a.title} — double-click to play · right-click for options`}
+                  onDoubleClick={() => {
+                    if (lp.consume()) return;
+                    a.tracks[0] && playTrack(a.tracks[0], a.tracks);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openTargetMenu(e.clientX, e.clientY, target);
+                  }}
+                  onTouchStart={lp.onTouchStart}
+                  onTouchMove={lp.onTouchMove}
+                  onTouchEnd={lp.onTouchEnd}
+                  onTouchCancel={lp.onTouchCancel}
                 >
                   <div className="albumart">
                     {a.art ? <img src={a.art} alt="" loading="lazy" /> : <span>♪</span>}
@@ -920,7 +934,8 @@ function AlbumGrid() {
                   <div className="albumtitle ellipsis">{a.title}</div>
                   <div className="albumartist ellipsis">{a.artist}</div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         ))}
@@ -931,7 +946,7 @@ function AlbumGrid() {
 
 /** Artist list (`Library > Music > Artist`). Double-click opens the artist page. */
 function ArtistIndex() {
-  const { tracks, setScope, search } = useWmp();
+  const { tracks, setScope, search, openTargetMenu } = useWmp();
   const [artists, setArtists] = useState<{ name: string; albumCount: number; trackCount: number }[]>([]);
   useEffect(() => {
     let active = true;
@@ -995,12 +1010,25 @@ function ArtistIndex() {
         }}
         render={(i) => {
           const a = visible[i];
+          const target = { kind: 'artist' as const, name: a.name, count: a.trackCount };
+          const lp = longPress((x, y) => openTargetMenu(x, y, target));
           return (
             <div
               className="group-cols row"
               style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
-              onDoubleClick={() => setScope({ kind: 'artist', value: a.name })}
-              title="Double-click to open artist"
+              onDoubleClick={() => {
+                if (lp.consume()) return;
+                setScope({ kind: 'artist', value: a.name });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openTargetMenu(e.clientX, e.clientY, target);
+              }}
+              onTouchStart={lp.onTouchStart}
+              onTouchMove={lp.onTouchMove}
+              onTouchEnd={lp.onTouchEnd}
+              onTouchCancel={lp.onTouchCancel}
+              title="Double-click to open artist · right-click for options"
             >
               <div className="ellipsis">{a.name}</div>
               <div className="num">{a.albumCount}</div>
@@ -1121,7 +1149,7 @@ function ArtistPage({ artist }: { artist: string }) {
 }
 
 function GenreList() {
-  const { tracks, setScope, search } = useWmp();
+  const { tracks, setScope, search, openTargetMenu } = useWmp();
   const [genres, setGenres] = useState<[string, number][]>([]);
   useEffect(() => {
     let active = true;
@@ -1158,12 +1186,25 @@ function GenreList() {
         }}
         render={(i) => {
           const [name, count] = visible[i];
+          const target = { kind: 'genre' as const, name, count };
+          const lp = longPress((x, y) => openTargetMenu(x, y, target));
           return (
             <div
               className="group-cols row"
               style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
-              onDoubleClick={() => setScope({ kind: 'genre', value: name })}
-              title="Double-click to open"
+              onDoubleClick={() => {
+                if (lp.consume()) return;
+                setScope({ kind: 'genre', value: name });
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openTargetMenu(e.clientX, e.clientY, target);
+              }}
+              onTouchStart={lp.onTouchStart}
+              onTouchMove={lp.onTouchMove}
+              onTouchEnd={lp.onTouchEnd}
+              onTouchCancel={lp.onTouchCancel}
+              title="Double-click to open · right-click for options"
             >
               <div className="ellipsis">{name}</div>
               <div />
@@ -1179,7 +1220,7 @@ function GenreList() {
 /* ---------- playlists ---------- */
 
 function PlaylistsView() {
-  const { playlists, playlistsLoading, playlistsError, playPlaylist, session, search } = useWmp();
+  const { playlists, playlistsLoading, playlistsError, playPlaylist, session, search, openTargetMenu } = useWmp();
   const cols = useColumnWidths('playlists', 2, [260, 60]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
@@ -1204,18 +1245,33 @@ function PlaylistsView() {
         }}
       >
         {playlists.length > 0 && visible.length === 0 && <div className="empty">No playlists match.</div>}
-        {visible.map((p) => (
-          <div
-            key={p.id}
-            className="pl-cols row"
-            style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
-            onDoubleClick={() => void playPlaylist(p.id)}
-            title="Double-click to play"
-          >
-            <div className="ellipsis">{p.name}</div>
-            <div>{p.itemCount ?? ''}</div>
-          </div>
-        ))}
+        {visible.map((p) => {
+          const target = { kind: 'playlist' as const, key: p.id, name: p.name, count: p.itemCount ?? undefined };
+          const lp = longPress((x, y) => openTargetMenu(x, y, target));
+          return (
+            <div
+              key={p.id}
+              className="pl-cols row"
+              style={{ ...cols.gridStyle, minWidth: cols.contentWidth }}
+              onDoubleClick={() => {
+                if (lp.consume()) return;
+                void playPlaylist(p.id);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openTargetMenu(e.clientX, e.clientY, target);
+              }}
+              onTouchStart={lp.onTouchStart}
+              onTouchMove={lp.onTouchMove}
+              onTouchEnd={lp.onTouchEnd}
+              onTouchCancel={lp.onTouchCancel}
+              title="Double-click to play · right-click (or press and hold) for options"
+            >
+              <div className="ellipsis">{p.name}</div>
+              <div>{p.itemCount ?? ''}</div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1454,7 +1510,10 @@ function Transport() {
 function TrackMenu() {
   const { menu, closeMenu, tracks, playTrack, rateTrack, requestDelete, sendTrackToWatch, current } = useWmp();
   if (!menu) return null;
-  const t = tracks.find((x) => x.id === menu.id) ?? (current?.id === menu.id ? current : undefined);
+  if (menu.target) return <TargetMenu menu={menu} />;
+  if (!menu.id) return null;
+  const trackId = menu.id;
+  const t = tracks.find((x) => x.id === trackId) ?? (current?.id === trackId ? current : undefined);
   const stars = t ? Math.round((Number(getItemInfo(t, A.userRating)) || 0) / 20) : 0;
   const left = Math.max(8, Math.min(menu.x, window.innerWidth - 232));
   const top = Math.max(8, Math.min(menu.y, window.innerHeight - 268));
@@ -1477,7 +1536,7 @@ function TrackMenu() {
       <div className="ctxmenu" role="menu" style={{ left, top }}>
         <button className="ctx-item" role="menuitem" onClick={() => { if (t) playTrack(t, tracks); closeMenu(); }}>Play</button>
         <button className="ctx-item" role="menuitem" onClick={playNext}>Play next</button>
-        <button className="ctx-item" role="menuitem" onClick={() => { void sendTrackToWatch(menu.id); closeMenu(); }}>Send to watch</button>
+        <button className="ctx-item" role="menuitem" onClick={() => { void sendTrackToWatch(trackId); closeMenu(); }}>Send to watch</button>
         <div className="ctx-sep" />
         <div className="ctx-label">Rate</div>
         <div className="ctx-stars" role="group" aria-label="Rate this song">
@@ -1488,17 +1547,98 @@ function TrackMenu() {
               role="menuitemradio"
               aria-checked={stars === n}
               title={`${n} star${n > 1 ? 's' : ''}`}
-              onClick={() => { void rateTrack(menu.id, n); closeMenu(); }}
+              onClick={() => { void rateTrack(trackId, n); closeMenu(); }}
             >
               ★
             </button>
           ))}
-          <button className="ctx-clear" role="menuitem" onClick={() => { void rateTrack(menu.id, 0); closeMenu(); }}>Unrated</button>
+          <button className="ctx-clear" role="menuitem" onClick={() => { void rateTrack(trackId, 0); closeMenu(); }}>Unrated</button>
         </div>
         <div className="ctx-sep" />
-        <button className="ctx-item danger" role="menuitem" onClick={() => { requestDelete(menu.id); closeMenu(); }}>Delete…</button>
+        <button className="ctx-item danger" role="menuitem" onClick={() => { requestDelete(trackId); closeMenu(); }}>Delete…</button>
       </div>
     </>
+  );
+}
+
+/* ---------- collection context menu (playlist / album / artist / genre) ---------- */
+
+const TARGET_LABEL: Record<string, string> = {
+  playlist: 'Playlist', album: 'Album', artist: 'Artist', genre: 'Genre',
+};
+
+function TargetMenu({ menu }: { menu: MenuState }) {
+  const { closeMenu, tracks, playTrack, playPlaylist, sendTargetToWatch, setScope } = useWmp();
+  const target = menu.target!;
+  const left = Math.max(8, Math.min(menu.x, window.innerWidth - 232));
+  const top = Math.max(8, Math.min(menu.y, window.innerHeight - 200));
+
+  const play = () => {
+    closeMenu();
+    if (target.kind === 'playlist') { void playPlaylist(target.key); return; }
+    if (target.kind === 'album') {
+      void getTracksByAlbum(target.key).then((rows) => {
+        const list = rows.map((r) => r.media).sort((x, y) => (x.indexNumber ?? 0) - (y.indexNumber ?? 0));
+        if (list[0]) playTrack(list[0], list);
+      });
+      return;
+    }
+    const list = target.kind === 'artist'
+      ? tracks.filter((t) => getItemInfo(t, A.author) === target.name)
+      : tracks.filter((t) => (getItemInfo(t, A.genre) || '(unknown genre)') === target.name);
+    if (list[0]) playTrack(list[0], list);
+  };
+  return (
+    <>
+      <div
+        className="menu-backdrop"
+        onMouseDown={closeMenu}
+        onContextMenu={(e) => { e.preventDefault(); closeMenu(); }}
+      />
+      <div className="ctxmenu" role="menu" style={{ left, top }}>
+        <div className="ctx-label">
+          {TARGET_LABEL[target.kind]}{target.count !== undefined ? ` · ${target.count}` : ''}
+        </div>
+        <div className="ctx-title" title={target.name}>{target.name}</div>
+        <div className="ctx-sep" />
+        <button className="ctx-item" role="menuitem" onClick={play}>Play</button>
+        {(target.kind === 'artist' || target.kind === 'genre') && (
+          <button
+            className="ctx-item"
+            role="menuitem"
+            onClick={() => { setScope(target.kind === 'artist' ? { kind: 'artist', value: target.name } : { kind: 'genre', value: target.name }); closeMenu(); }}
+          >
+            Open
+          </button>
+        )}
+        <button
+          className="ctx-item"
+          role="menuitem"
+          onClick={() => { void sendTargetToWatch(target); closeMenu(); }}
+        >
+          Copy to watch
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Blue status bar for a multi-track "Copy to watch" run. */
+function WatchSendBar() {
+  const { watchSend } = useWmp();
+  if (!watchSend) return null;
+  const { label, done, total, failed } = watchSend;
+  const finished = done >= total;
+  return (
+    <div className="watchbar">
+      <span>
+        {finished
+          ? failed
+            ? `Copied ${total - failed} of ${total} tracks from “${label}” to the watch (${failed} failed).`
+            : `Copied ${total} track${total === 1 ? '' : 's'} from “${label}” to the watch.`
+          : `Copying “${label}” to the watch… ${done}/${total}`}
+      </span>
+    </div>
   );
 }
 
@@ -1702,6 +1842,7 @@ export default function App() {
     <div className="app">
       <TitleBar side={side} />
       <ErrorBar />
+      <WatchSendBar />
       {side === 'library' ? (
         <div className="main">
           <Sidebar />

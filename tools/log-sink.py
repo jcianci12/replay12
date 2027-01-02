@@ -48,7 +48,9 @@ def _watch_cleanup(now):
 def _watch_ok(query, headers):
     if not WATCH_TOKEN:
         return True
-    tok = (parse_qs(query).get("token") or [""])[0] or headers.get("X-Watch-Token") or ""
+    tok = (
+        (parse_qs(query).get("token") or [""])[0] or headers.get("X-Watch-Token") or ""
+    )
     return tok == WATCH_TOKEN
 
 
@@ -62,6 +64,8 @@ def _watch_public(item):
         "size": len(item["data"]),
         "added": item["added"],
     }
+
+
 os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(BUNDLE_DIR, exist_ok=True)
 
@@ -413,11 +417,14 @@ code{{font-size:22px;letter-spacing:3px}}</style>
             now = time.time()
             with WATCH_COND:
                 _watch_cleanup(now)
-                items = [_watch_public(v) for v in sorted(WATCH_INBOX.values(), key=lambda x: x["added"])]
+                items = [
+                    _watch_public(v)
+                    for v in sorted(WATCH_INBOX.values(), key=lambda x: x["added"])
+                ]
             self._send(200, json.dumps({"items": items}).encode())
             return
         if path.startswith("/watch/audio/"):
-            wid = path[len("/watch/audio/"):]
+            wid = path[len("/watch/audio/") :]
             if not _watch_ok(parsed.query, self.headers):
                 self._send(403, b'{"error":"bad token"}')
                 return
@@ -430,6 +437,17 @@ code{{font-size:22px;letter-spacing:3px}}</style>
                 data = item["data"]
                 ctype = item.get("ctype") or "audio/mpeg"
                 self._send_media(data, ctype)
+            return
+        if path.startswith("/watch/ack/"):
+            # The watch acks with a plain GET after downloading (URLSession.data(from:)).
+            # POST is accepted too, further down.
+            wid = path[len("/watch/ack/") :]
+            if not _watch_ok(parsed.query, self.headers):
+                self._send(403, b'{"error":"bad token"}')
+                return
+            with WATCH_COND:
+                WATCH_INBOX.pop(wid, None)
+            self._send(200, b'{"ok":true}')
             return
         if path == "/ratings.json":
             # Song ratings imported from the Windows Media Player 12 library database
@@ -482,7 +500,7 @@ code{{font-size:22px;letter-spacing:3px}}</style>
         parsed = urlparse(self.path)
         path = parsed.path
         if path.startswith("/watch/send/"):
-            wid = path[len("/watch/send/"):]
+            wid = path[len("/watch/send/") :]
             if not _watch_ok(parsed.query, self.headers):
                 self._send(403, b'{"error":"bad token"}')
                 return
@@ -495,8 +513,10 @@ code{{font-size:22px;letter-spacing:3px}}</style>
                 return
             payload = self.rfile.read(length)
             qs = parse_qs(parsed.query)
+
             def qs1(name):
                 return (qs.get(name) or [""])[0]
+
             try:
                 dur = int(qs1("durationMs") or 0)
             except ValueError:
@@ -517,7 +537,7 @@ code{{font-size:22px;letter-spacing:3px}}</style>
             self._send(200, json.dumps({"ok": True, "size": len(payload)}).encode())
             return
         if path.startswith("/watch/ack/"):
-            wid = path[len("/watch/ack/"):]
+            wid = path[len("/watch/ack/") :]
             if not _watch_ok(parsed.query, self.headers):
                 self._send(403, b'{"error":"bad token"}')
                 return

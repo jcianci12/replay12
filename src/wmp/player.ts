@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import {
+  getTracksByAlbum,
   loadLibrary as dbLoadLibrary,
   loadPlaylistsCache,
   saveLibrary,
@@ -24,6 +25,7 @@ import { expectedPositionMs, needsSeek } from '../jog/syncMath';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
 import { loadRatings, ratingCount, withRatings } from './ratings';
 import { shareSessionWithWatch } from '../watch/watchSync';
+import { copyToWatch, resolveCopyTracks, type CopyProgress, type MenuTarget } from '../watch/watchCopy';
 import { A, AudioSortKey, getItemInfo, WMPPlayState, WmpMedia } from './model';
 import {
   deleteItem,
@@ -113,9 +115,30 @@ interface WmpState {
   /** Send a track to the Apple Watch app (relay hand-off). */
   sendTrackToWatch: (id: string) => Promise<void>;
   /** Open WMP12-style context menu for a track at screen x/y. */
-  menu: { x: number; y: number; id: string } | null;
+  menu: MenuState | null;
   openMenu: (x: number, y: number, id: string) => void;
+  /** Context menu for a whole playlist / album / artist / genre. */
+  openTargetMenu: (x: number, y: number, target: MenuTarget) => void;
   closeMenu: () => void;
+  /** Progress of a multi-track "Send to watch" (whole playlist/album/artist/genre). */
+  watchSend: WatchSendProgress | null;
+  sendTargetToWatch: (target: MenuTarget) => Promise<void>;
+}
+
+/** Collection that the context menu can act on (whole playlist, album, artist or genre). */
+export type { MenuTarget };
+
+export interface MenuState {
+  x: number;
+  y: number;
+  /** Track id for the single-track menu. */
+  id?: string;
+  /** Set instead of id when the menu belongs to a collection. */
+  target?: MenuTarget;
+}
+
+export interface WatchSendProgress extends CopyProgress {
+  label: string;
 }
 
 const VOLUME_KEY = 'wmp12.volume';
@@ -834,6 +857,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
   playlistsError: null,
   pendingDelete: null,
   menu: null,
+  watchSend: null,
   connectOpen: false,
   librarySavedAt: 0,
 
@@ -1218,7 +1242,50 @@ export const useWmp = create<WmpState>()((set, get) => ({
   },
 
   openMenu: (x, y, id) => set({ menu: { x, y, id } }),
+  openTargetMenu: (x, y, target) => set({ menu: { x, y, target } }),
   closeMenu: () => set({ menu: null }),
+
+  /**
+   * "Send to watch" for a whole collection: copies every track through the same
+   * relay hand-off as a single track, one at a time, with progress in watchSend.
+   */
+  sendTargetToWatch: async (target) => {
+    const st = get();
+    let list: WmpMedia[] = [];
+    try {
+      list = await resolveCopyTracks<WmpMedia>(target, {
+        tracks: st.tracks,
+        playlistItems: async (id) => {
+          if (!st.session) throw new Error('not signed in');
+          return await getPlaylistItems(st.session, id);
+        },
+        albumTracks: async (key) =>
+          (await getTracksByAlbum(key))
+            .map((r) => r.media)
+            .sort((x, y) => (x.indexNumber ?? 0) - (y.indexNumber ?? 0)),
+        artistOf: (t) => getItemInfo(t, A.author),
+        genreOf: (t) => getItemInfo(t, A.genre),
+      });
+    } catch (e) {
+      set({ error: 'Could not read "' + target.name + '": ' + (e instanceof Error ? e.message : String(e)) });
+      return;
+    }
+    if (list.length === 0) {
+      set({ error: 'Nothing to send from "' + target.name + '".' });
+      return;
+    }
+    const { sendToWatch } = await import('../watch/sendToWatch');
+    set({ watchSend: { label: target.name, done: 0, total: list.length, failed: 0 } });
+    const res = await copyToWatch(list, (t) => sendToWatch(t), (p) => {
+      set({ watchSend: { label: target.name, ...p } });
+    });
+    logInfo('watch send collection done', { kind: target.kind, name: target.name, total: res.total, failed: res.failed });
+    if (res.failed) set({ error: `Sent ${res.total - res.failed} of ${res.total} tracks from "${target.name}" to the watch.` });
+    window.setTimeout(() => {
+      const cur = get().watchSend;
+      if (cur && cur.label === target.name && cur.done >= cur.total) set({ watchSend: null });
+    }, res.failed ? 8000 : 5000);
+  },
 
   rateTrack: async (id, stars) => {
     const st = get();
