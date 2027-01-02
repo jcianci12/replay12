@@ -2,6 +2,11 @@ name: iOS TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      store_build:
+        description: 'App Store submission build: OTA live updates OFF (no runtime JS downloads)'
+        type: boolean
+        default: false
   push:
     paths:
       - 'src/**'
@@ -93,10 +98,22 @@ jobs:
 
       - run: npm ci
 
+      # store_build=true (workflow_dispatch) ships an App Store build with OTA live
+      # updates OFF: guideline 2.5.2 forbids downloading JS that changes the app.
+      - name: Resolve live-update setting
+        run: |
+          if [ "${{ inputs.store_build }}" = "true" ]; then
+            echo "VITE_LIVE_UPDATE_URL=" >> "$GITHUB_ENV"
+            echo "VITE_STORE_BUILD=1" >> "$GITHUB_ENV"
+            echo "store build: live updates disabled"
+          else
+            echo "VITE_LIVE_UPDATE_URL=${{ secrets.VITE_LIVE_UPDATE_URL }}" >> "$GITHUB_ENV"
+            echo "testflight build: live updates enabled"
+          fi
+
       - run: npm run build
         env:
           VITE_LOG_ENDPOINT: ${{ secrets.VITE_LOG_ENDPOINT }}
-          VITE_LIVE_UPDATE_URL: ${{ secrets.VITE_LIVE_UPDATE_URL }}
           VITE_JOG_ENDPOINT: ${{ secrets.VITE_JOG_ENDPOINT }}
 
       - run: npx cap sync ios
