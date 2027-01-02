@@ -53,6 +53,16 @@ final class Jellyfin: ObservableObject {
         d.set(userName, forKey: "jf.userName")
     }
 
+    /// Session handed over by the iPhone app over WatchConnectivity.
+    func applyPhoneSession(server: String, token: String, userId: String, userName: String) {
+        if self.server == server && self.token == token && self.userId == userId { return }
+        self.server = server
+        self.token = token
+        self.userId = userId
+        self.userName = userName
+        save()
+    }
+
     func signOut() {
         token = ""
         userId = ""

@@ -101,6 +101,24 @@ jobs:
 
       - run: npx cap sync ios
 
+      # cap sync rewrites packageClassList from the npm plugins; our own native
+      # WatchConnectivity bridge (WatchSyncPlugin.swift in the App target) must be
+      # added back so Capacitor registers it.
+      - name: Register the WatchSync plugin
+        run: |
+          python3 - <<'PY'
+          import json
+          p = 'ios/App/App/capacitor.config.json'
+          d = json.load(open(p))
+          lst = d.get('packageClassList', [])
+          if 'WatchSyncPlugin' not in lst:
+              lst.append('WatchSyncPlugin')
+          d['packageClassList'] = lst
+          json.dump(d, open(p, 'w'), indent=2)
+          print('packageClassList', lst)
+          PY
+          grep -n WatchSyncPlugin ios/App/App/capacitor.config.json
+
       - name: Import distribution certificate and provisioning profile
         env:
           DIST_CERT_P12_BASE64: ${{ secrets.DIST_CERT_P12_BASE64 }}

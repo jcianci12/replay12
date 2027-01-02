@@ -23,6 +23,7 @@ import {
 import { expectedPositionMs, needsSeek } from '../jog/syncMath';
 import { logError, logInfo, logWarn, setLogContext } from '../logging/logger';
 import { loadRatings, ratingCount, withRatings } from './ratings';
+import { shareSessionWithWatch } from '../watch/watchSync';
 import { A, AudioSortKey, getItemInfo, WMPPlayState, WmpMedia } from './model';
 import {
   deleteItem,
@@ -859,6 +860,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       setLogContext({ provider: s.provider, server: s.server, username: s.username });
       set({ session: s });
       startRealtime(s, realtimeRefresh);
+      void shareSessionWithWatch(s);
     } else {
       logInfo('no stored session; opening connect dialog', {});
       set({ connectOpen: true });
@@ -874,6 +876,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
       setLogContext({ provider: session.provider, server: session.server, username: session.username });
       set({ session, loading: false, connectOpen: false });
       startRealtime(session, realtimeRefresh);
+      void shareSessionWithWatch(session);
       await get().loadLibrary();
     } catch (e) {
       logError('login failed', { error: e instanceof Error ? e.message : String(e) });
@@ -887,6 +890,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     setLogContext({ provider: session.provider, server: session.server, username: session.username });
     set({ session, loading: false, error: null, connectOpen: false });
     startRealtime(session, realtimeRefresh);
+    void shareSessionWithWatch(session);
     await get().loadLibrary();
   },
 
@@ -899,6 +903,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
     a.pause();
     a.removeAttribute('src');
     void clearSession();
+    void shareSessionWithWatch(null);
     set({
       session: null, tracks: [], queue: [], queueIndex: -1, current: null,
       playState: WMPPlayState.wmppsStopped, view: 'songs', scope: { kind: 'all' }, search: '',

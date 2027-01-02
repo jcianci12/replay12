@@ -18,6 +18,7 @@ struct RootView: View {
 
 struct SetupView: View {
     @ObservedObject private var jf = Jellyfin.shared
+    @ObservedObject private var phone = WatchSession.shared
     @State private var server = Jellyfin.shared.server
     @State private var code = ""
     @State private var status = ""
@@ -28,6 +29,10 @@ struct SetupView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Replay 12").font(.headline)
+                Text(phone.phoneReachable ? "Open Replay 12 on your iPhone — it shares its server and sign-in automatically." : "Open Replay 12 on your iPhone to share its server and sign-in (phone not reachable right now).")
+                    .font(.footnote)
+                Button("Ask phone now") { WatchSession.shared.requestSessionFromPhone() }
+                Text("Or use Quick Connect").font(.footnote).foregroundStyle(.secondary)
                 TextField("Server URL", text: $server)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
