@@ -13,6 +13,9 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 import { logInfo, logWarn } from '../logging/logger';
+import { useWmp } from '../wmp/player';
+import { getJogState } from '../jog/jogController';
+import { WMPPlayState } from '../wmp/model';
 
 const MANIFEST_URL = (import.meta.env.VITE_LIVE_UPDATE_URL as string | undefined) || '';
 const CHECK_INTERVAL_MS = 5 * 60_000;
@@ -26,6 +29,36 @@ interface Manifest {
 
 let checking = false;
 let started = false;
+
+/**
+ * A bundle that has been downloaded but NOT staged yet.
+ *
+ * Staging (CapacitorUpdater.next) makes the plugin swap the web bundle when the
+ * app goes to the background, which reloads the WebView and stops playback. So a
+ * staged update must never be armed while music is playing (or a Jog room is
+ * open): download now, arm it as soon as playback is idle.
+ */
+let pendingBundleId: string | null = null;
+
+function musicActive(): boolean {
+  const st = useWmp.getState();
+  if (getJogState().active) return true;
+  return (
+    !!st.current &&
+    (st.playState === WMPPlayState.wmppsPlaying || st.playState === WMPPlayState.wmppsBuffering)
+  );
+}
+
+/** Arms the downloaded bundle once nothing is playing. Returns true if it was armed. */
+function stageIfIdle(): boolean {
+  if (!pendingBundleId || musicActive()) return false;
+  const id = pendingBundleId;
+  pendingBundleId = null;
+  void CapacitorUpdater.next({ id })
+    .then(() => logInfo('live updates: staged for next launch', { id, deferred: true }))
+    .catch((e) => logWarn('live updates: stage failed', { error: e instanceof Error ? e.message : String(e) }));
+  return true;
+}
 
 export async function checkForUpdate(): Promise<void> {
   if (!Capacitor.isNativePlatform() || !MANIFEST_URL || checking) return;
@@ -48,8 +81,15 @@ export async function checkForUpdate(): Promise<void> {
       checksum: manifest.checksum,
     });
     logInfo('live updates: downloaded', { id: bundle.id, version: bundle.version, checksum: bundle.checksum });
-    await CapacitorUpdater.next({ id: bundle.id });
-    logInfo('live updates: staged for next launch', { id: bundle.id, version: bundle.version, notes: manifest.notes });
+    pendingBundleId = bundle.id;
+    if (stageIfIdle()) {
+      logInfo('live updates: staged for next launch', { id: bundle.id, version: bundle.version, notes: manifest.notes });
+    } else {
+      logInfo('live updates: downloaded, holding until playback stops', {
+        id: bundle.id,
+        version: bundle.version,
+      });
+    }
   } catch (e) {
     logWarn('live updates: check failed', { error: e instanceof Error ? e.message : String(e) });
   } finally {
@@ -84,4 +124,17 @@ export async function initLiveUpdates(): Promise<void> {
   window.setInterval(() => {
     if (document.visibilityState === 'visible') void checkForUpdate();
   }, CHECK_INTERVAL_MS);
+  // Arm a held bundle as soon as music stops (pause/stop/end of queue) or when the
+  // app is hidden while idle.
+  let stageTimer: number | null = null;
+  useWmp.subscribe(() => {
+    if (!pendingBundleId || stageTimer !== null) return;
+    stageTimer = window.setTimeout(() => {
+      stageTimer = null;
+      stageIfIdle();
+    }, 800);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') stageIfIdle();
+  });
 }
