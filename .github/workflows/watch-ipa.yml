@@ -48,7 +48,7 @@ jobs:
             <key>method</key>
             <string>release-testing</string>
             <key>destination</key>
-            <string>upload</string>
+            <string>export</string>
             <key>signingStyle</key>
             <string>automatic</string>
             <key>teamID</key>
@@ -89,7 +89,7 @@ jobs:
           find "$RUNNER_TEMP/Replay12Watch.xcarchive" -maxdepth 4 | head -40
           ls -la "$RUNNER_TEMP/Replay12Watch.xcarchive/Products/Applications" || true
 
-      - name: Export and upload to TestFlight
+      - name: Export the watch IPA
         run: |
           set -o pipefail
           xcodebuild \
@@ -100,4 +100,18 @@ jobs:
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
-            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" | tail -60
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" | tail -40
+          ls -la "$RUNNER_TEMP/export-watch"
+
+      - name: Upload the watch IPA to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          mkdir -p ~/.appstoreconnect/private_keys
+          cp "$RUNNER_TEMP/AuthKey.p8" ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          IPA=$(ls "$RUNNER_TEMP/export-watch"/*.ipa | head -1)
+          echo "uploading $IPA"
+          xcrun altool --upload-app -f "$IPA" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" --verbose 2>&1 | tail -40
