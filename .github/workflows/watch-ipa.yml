@@ -82,6 +82,13 @@ jobs:
             -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" \
             archive | tail -40
 
+      - name: Inspect archive
+        run: |
+          set -x
+          plutil -p "$RUNNER_TEMP/Replay12Watch.xcarchive/Info.plist" || true
+          find "$RUNNER_TEMP/Replay12Watch.xcarchive" -maxdepth 4 | head -40
+          ls -la "$RUNNER_TEMP/Replay12Watch.xcarchive/Products/Applications" || true
+
       - name: Export and upload to TestFlight
         run: |
           set -o pipefail
