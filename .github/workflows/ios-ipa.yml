@@ -103,17 +103,20 @@ jobs:
       - name: Resolve live-update setting
         run: |
           if [ "${{ inputs.store_build }}" = "true" ]; then
+            # App Store build: no OTA bundle downloads (2.5.2) and no remote
+            # diagnostics upload, so App Privacy is honestly "Data Not Collected".
             echo "VITE_LIVE_UPDATE_URL=" >> "$GITHUB_ENV"
+            echo "VITE_LOG_ENDPOINT=" >> "$GITHUB_ENV"
             echo "VITE_STORE_BUILD=1" >> "$GITHUB_ENV"
-            echo "store build: live updates disabled"
+            echo "store build: live updates and remote logging disabled"
           else
             echo "VITE_LIVE_UPDATE_URL=${{ secrets.VITE_LIVE_UPDATE_URL }}" >> "$GITHUB_ENV"
-            echo "testflight build: live updates enabled"
+            echo "VITE_LOG_ENDPOINT=${{ secrets.VITE_LOG_ENDPOINT }}" >> "$GITHUB_ENV"
+            echo "testflight build: live updates and logging enabled"
           fi
 
       - run: npm run build
         env:
-          VITE_LOG_ENDPOINT: ${{ secrets.VITE_LOG_ENDPOINT }}
           VITE_JOG_ENDPOINT: ${{ secrets.VITE_JOG_ENDPOINT }}
 
       - run: npx cap sync ios
