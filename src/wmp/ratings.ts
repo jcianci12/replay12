@@ -79,7 +79,10 @@ export function withRatings(tracks: WmpMedia[]): WmpMedia[] {
   let changed = false;
   const out = tracks.map((t) => {
     const r = ratingOf(t.id);
-    if (!r || t.attributes[A.userRating] === String(r)) return t;
+    const have = Number(t.attributes[A.userRating]) || 0;
+    // A rating from the server (Jellyfin UserData.Rating / Plex userRating) wins, so
+    // re-rating in Jellyfin takes effect; the imported map only fills the gaps.
+    if (!r || have > 0) return t;
     changed = true;
     return { ...t, attributes: { ...t.attributes, [A.userRating]: String(r) } };
   });

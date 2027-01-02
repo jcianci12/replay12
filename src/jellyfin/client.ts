@@ -178,7 +178,14 @@ function mapItem(session: Session, it: any): WmpMedia {
       [A.year]: it.ProductionYear != null ? String(it.ProductionYear) : '',
       [A.duration]: String(Math.round(ticks / 10000)),
       [A.playCount]: it.UserData?.PlayCount != null ? String(it.UserData.PlayCount) : '0',
-      [A.userRating]: it.UserData?.IsFavorite ? '100' : '0',
+      // Jellyfin 10.11 per-user rating (1-10, written by the Ratings plugin) -> 0-100;
+      // fall back to the favourite flag when there is no star rating.
+      [A.userRating]:
+        it.UserData?.Rating != null
+          ? String(Math.round(Number(it.UserData.Rating) * 10))
+          : it.UserData?.IsFavorite
+            ? '100'
+            : '0',
       Composer: Array.isArray(it.Composers) ? it.Composers.filter(Boolean).join(', ') : '',
       Size: it.MediaSources?.[0]?.Size != null ? String(it.MediaSources[0].Size) : '',
     },
