@@ -33,6 +33,7 @@ import {
   PlaylistInfo,
   reportPlaybackStopped,
   Session,
+  setItemRating,
 } from '../backend';
 
 export type ViewMode = 'songs' | 'artists' | 'albums' | 'genres' | 'playlists' | 'nowplaying';
@@ -106,6 +107,12 @@ interface WmpState {
   setMode: (mode: WmpMode, on: boolean) => void;
   deleteTrack: (id: string) => Promise<void>;
   requestDelete: (id: string | null) => void;
+  /** Sets the star rating (1-5) on the server; 0 clears it. */
+  rateTrack: (id: string, stars: number) => Promise<void>;
+  /** Open WMP12-style context menu for a track at screen x/y. */
+  menu: { x: number; y: number; id: string } | null;
+  openMenu: (x: number, y: number, id: string) => void;
+  closeMenu: () => void;
 }
 
 const VOLUME_KEY = 'wmp12.volume';
@@ -725,6 +732,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
   playlistsLoading: false,
   playlistsError: null,
   pendingDelete: null,
+  menu: null,
   connectOpen: false,
   librarySavedAt: 0,
 
@@ -1077,6 +1085,28 @@ export const useWmp = create<WmpState>()((set, get) => ({
   },
 
   requestDelete: (id) => set({ pendingDelete: id }),
+
+  openMenu: (x, y, id) => set({ menu: { x, y, id } }),
+  closeMenu: () => set({ menu: null }),
+
+  rateTrack: async (id, stars) => {
+    const st = get();
+    if (!st.session) return;
+    try {
+      await setItemRating(st.session, id, stars);
+    } catch (e) {
+      logWarn('rate failed', { id, stars, error: e instanceof Error ? e.message : String(e) });
+      set({ error: 'Rating failed: ' + (e instanceof Error ? e.message : String(e)) });
+      return;
+    }
+    const value = stars > 0 ? String(stars * 20) : '0';
+    logInfo('track rated', { id, stars });
+    set({
+      tracks: st.tracks.map((t) => (t.id === id ? { ...t, attributes: { ...t.attributes, [A.userRating]: value } } : t)),
+      current: st.current?.id === id ? { ...st.current, attributes: { ...st.current.attributes, [A.userRating]: value } } : st.current,
+      queue: st.queue.map((t) => (t.id === id ? { ...t, attributes: { ...t.attributes, [A.userRating]: value } } : t)),
+    });
+  },
 
   deleteTrack: async (id) => {
     const st = get();

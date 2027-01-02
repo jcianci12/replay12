@@ -10,11 +10,11 @@ export interface LongPressHandlers {
 }
 
 /**
- * Press-and-hold on a touch screen: calls `onLongPress` after `ms` ms if the
- * finger stays within 12 px. Phones have no right-click, so long-press is the
- * touch equivalent of the desktop "right-click to delete" context menu.
+ * Press-and-hold on a touch screen: calls `onLongPress` with the touch position
+ * after `ms` ms if the finger stays within 12 px. Phones have no right-click, so
+ * long-press is the touch equivalent of the desktop context menu.
  */
-export function longPress(onLongPress: () => void, ms = 550): LongPressHandlers {
+export function longPress(onLongPress: (x: number, y: number) => void, ms = 550): LongPressHandlers {
   let timer: number | null = null;
   let start: { x: number; y: number } | null = null;
   let fired = false;
@@ -37,7 +37,7 @@ export function longPress(onLongPress: () => void, ms = 550): LongPressHandlers 
       timer = window.setTimeout(() => {
         timer = null;
         fired = true;
-        onLongPress();
+        onLongPress(start?.x ?? 0, start?.y ?? 0);
       }, ms);
     },
     onTouchMove: (e) => {

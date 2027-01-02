@@ -479,3 +479,30 @@ body.kbd-open .connect-form { gap: 6px; }
 /* Rating stars in Now Playing (shown when the track has a rating). */
 .np-stars { margin-top: 6px; }
 .np-stars .stars { font-size: 14px; }
+
+/* ---------- WMP12-style track context menu (right-click / long-press) ---------- */
+.menu-backdrop { position: fixed; inset: 0; z-index: 70; background: transparent; }
+.ctxmenu {
+  position: fixed; z-index: 71; min-width: 208px; padding: 4px;
+  background: linear-gradient(#ffffff, #eef4fb);
+  border: 1px solid #9db9d4; border-radius: 4px;
+  box-shadow: 0 8px 26px rgba(16, 44, 74, 0.32);
+  color: #17212b; font-size: 12px; user-select: none; -webkit-user-select: none;
+}
+.ctx-item {
+  display: block; width: 100%; text-align: left; padding: 6px 12px;
+  background: transparent; border: 0; border-radius: 3px; color: #17212b; font-size: 12px;
+}
+.ctx-item:hover, .ctx-item:focus-visible { background: #cfe6fb; outline: none; }
+.ctx-item.danger { color: #a8483a; }
+.ctx-sep { height: 1px; margin: 4px 6px; background: #d5e1ee; }
+.ctx-label { padding: 4px 12px 2px; font-size: 11px; color: #5f7388; }
+.ctx-stars { display: flex; align-items: center; gap: 2px; padding: 2px 8px 6px; }
+.ctx-star {
+  background: transparent; border: 0; padding: 2px 3px; font-size: 17px; line-height: 1;
+  color: #c2d2e2; cursor: pointer;
+}
+.ctx-star.on { color: #d9a520; }
+.ctx-star:hover { color: #e0b23c; }
+.ctx-clear { margin-left: 6px; background: transparent; border: 0; color: #33506b; font-size: 11px; padding: 2px 4px; }
+.ctx-clear:hover { text-decoration: underline; }

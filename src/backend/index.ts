@@ -32,6 +32,11 @@ export async function createPlaylist(session: Session, name: string, ids: string
   return session.provider === 'plex' ? plex.createPlaylist(session, name, ids) : jellyfin.createPlaylist(session, name, ids);
 }
 
+export async function setItemRating(session: Session, itemId: string, stars: number): Promise<void> {
+  if (session.provider === 'plex') throw new Error('Rating is set in Plex for Plex libraries.');
+  return jellyfin.setItemRating(session, itemId, stars);
+}
+
 export async function deleteItem(session: Session, itemId: string): Promise<void> {
   return session.provider === 'plex' ? plex.deleteItem(session, itemId) : jellyfin.deleteItem(session, itemId);
 }

@@ -707,7 +707,7 @@ function Sidebar() {
 /* ---------- songs list ---------- */
 
 function SongsView() {
-  const { sortKey, sortDir, setSort, playTrack, requestDelete, current, loading, tracks, search, setView } = useWmp();
+  const { sortKey, sortDir, setSort, playTrack, openMenu, current, loading, tracks, search, setView } = useWmp();
   const list = useFilteredTracks();
   const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
   const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
@@ -769,7 +769,7 @@ function SongsView() {
           }}
           render={(i) => {
             const t = list[i];
-            const lp = longPress(() => requestDelete(t.id));
+            const lp = longPress((x, y) => openMenu(x, y, t.id));
             return (
               <div
                 className={current?.id === t.id ? 'songs-cols row playing' : 'songs-cols row'}
@@ -782,13 +782,13 @@ function SongsView() {
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  requestDelete(t.id);
+                  openMenu(e.clientX, e.clientY, t.id);
                 }}
                 onTouchStart={lp.onTouchStart}
                 onTouchMove={lp.onTouchMove}
                 onTouchEnd={lp.onTouchEnd}
                 onTouchCancel={lp.onTouchCancel}
-                title="Double-click to play · right-click (or press and hold) to delete"
+                title="Double-click to play · right-click (or press and hold) for options"
               >
                 <div className="cell ellipsis">{t.name}</div>
                 <div className="num">{formatDuration(t.duration)}</div>
@@ -1014,7 +1014,7 @@ function ArtistIndex() {
 
 /** Artist page (`Library > Music > Artist > <name>`): album groups + track table (WMP12). */
 function ArtistPage({ artist }: { artist: string }) {
-  const { tracks, playTrack, setScope, current, search, requestDelete } = useWmp();
+  const { tracks, playTrack, setScope, current, search, openMenu } = useWmp();
   const [albums, setAlbums] = useState<AlbumGroup[]>([]);
   useEffect(() => {
     let active = true;
@@ -1080,7 +1080,7 @@ function ArtistPage({ artist }: { artist: string }) {
               </div>
             </div>
             {al.tracks.map((t, i) => {
-              const lp = longPress(() => requestDelete(t.id));
+              const lp = longPress((x, y) => openMenu(x, y, t.id));
               return (
               <div
                 key={t.id}
@@ -1094,7 +1094,7 @@ function ArtistPage({ artist }: { artist: string }) {
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  requestDelete(t.id);
+                  openMenu(e.clientX, e.clientY, t.id);
                 }}
                 onTouchStart={lp.onTouchStart}
                 onTouchMove={lp.onTouchMove}
@@ -1223,24 +1223,24 @@ function PlaylistsView() {
 /* ---------- now playing ---------- */
 
 function NowPlaying() {
-  const { current, queue, queueIndex, playTrack, position, duration, sync, playState, requestDelete } = useWmp();
+  const { current, queue, queueIndex, playTrack, position, duration, sync, playState, openMenu } = useWmp();
   if (!current) {
     return <div className="np empty-big">Nothing is playing. Pick a song in the Library.</div>;
   }
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   const syncing = (!!sync && sync.trackId === current.id) || playState === WMPPlayState.wmppsBuffering;
-  const artPress = longPress(() => requestDelete(current.id));
+  const artPress = longPress((x, y) => openMenu(x, y, current.id));
   return (
     <div className="np">
       <div className="np-artcol">
         <div
           className="np-art"
-          onContextMenu={(e) => { e.preventDefault(); requestDelete(current.id); }}
+          onContextMenu={(e) => { e.preventDefault(); openMenu(e.clientX, e.clientY, current.id); }}
           onTouchStart={artPress.onTouchStart}
           onTouchMove={artPress.onTouchMove}
           onTouchEnd={artPress.onTouchEnd}
           onTouchCancel={artPress.onTouchCancel}
-          title="Right-click or press and hold to delete this track"
+          title="Right-click or press and hold for options"
         >
           {current.imageUrl ? <img src={current.imageUrl} alt="" /> : <div className="np-noart">♪</div>}
           {syncing && (
@@ -1442,6 +1442,58 @@ function Transport() {
         )}
       </div>
     </div>
+  );
+}
+
+/* ---------- WMP12-style track context menu ---------- */
+
+function TrackMenu() {
+  const { menu, closeMenu, tracks, playTrack, rateTrack, requestDelete, current } = useWmp();
+  if (!menu) return null;
+  const t = tracks.find((x) => x.id === menu.id) ?? (current?.id === menu.id ? current : undefined);
+  const stars = t ? Math.round((Number(getItemInfo(t, A.userRating)) || 0) / 20) : 0;
+  const left = Math.max(8, Math.min(menu.x, window.innerWidth - 232));
+  const top = Math.max(8, Math.min(menu.y, window.innerHeight - 268));
+  const playNext = () => {
+    if (!t) return;
+    const st = useWmp.getState();
+    const q = [...st.queue];
+    const at = st.queueIndex >= 0 ? Math.min(st.queueIndex + 1, q.length) : q.length;
+    q.splice(at, 0, t);
+    useWmp.setState({ queue: q });
+    closeMenu();
+  };
+  return (
+    <>
+      <div
+        className="menu-backdrop"
+        onMouseDown={closeMenu}
+        onContextMenu={(e) => { e.preventDefault(); closeMenu(); }}
+      />
+      <div className="ctxmenu" role="menu" style={{ left, top }}>
+        <button className="ctx-item" role="menuitem" onClick={() => { if (t) playTrack(t, tracks); closeMenu(); }}>Play</button>
+        <button className="ctx-item" role="menuitem" onClick={playNext}>Play next</button>
+        <div className="ctx-sep" />
+        <div className="ctx-label">Rate</div>
+        <div className="ctx-stars" role="group" aria-label="Rate this song">
+          {[1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              className={n <= stars ? 'ctx-star on' : 'ctx-star'}
+              role="menuitemradio"
+              aria-checked={stars === n}
+              title={`${n} star${n > 1 ? 's' : ''}`}
+              onClick={() => { void rateTrack(menu.id, n); closeMenu(); }}
+            >
+              ★
+            </button>
+          ))}
+          <button className="ctx-clear" role="menuitem" onClick={() => { void rateTrack(menu.id, 0); closeMenu(); }}>Unrated</button>
+        </div>
+        <div className="ctx-sep" />
+        <button className="ctx-item danger" role="menuitem" onClick={() => { requestDelete(menu.id); closeMenu(); }}>Delete…</button>
+      </div>
+    </>
   );
 }
 
@@ -1668,6 +1720,7 @@ export default function App() {
       )}
       <Transport />
       <DeleteDialog />
+      <TrackMenu />
       <ConnectDialog />
     </div>
   );

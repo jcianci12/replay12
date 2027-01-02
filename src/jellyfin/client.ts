@@ -267,6 +267,28 @@ export async function createPlaylist(session: Session, name: string, ids: string
 }
 
 /** Jellyfin delete: DELETE /Items/{id}. Only works when the user policy allows deletion. */
+/**
+ * Sets the per-user star rating (1-5). Jellyfin 10.11 has no core API for it: the
+ * K3ntas Ratings plugin exposes POST /Ratings/Items/{id}/Rating?rating=N (1-10)
+ * and mirrors the value into Jellyfin's native UserData.Rating. stars = 0 clears it.
+ */
+export async function setItemRating(session: Session, itemId: string, stars: number): Promise<void> {
+  const url = `${session.server}/Ratings/Items/${encodeURIComponent(itemId)}/Rating`;
+  if (stars <= 0) {
+    const r = await fetch(url, { method: 'DELETE', headers: headers(session) });
+    if (!r.ok && r.status !== 404) throw new JellyfinError(`Clear rating failed (${r.status})`, r.status);
+    return;
+  }
+  const rating = Math.max(1, Math.min(10, Math.round(stars) * 2));
+  const r = await fetch(`${url}?rating=${rating}`, { method: 'POST', headers: headers(session) });
+  if (!r.ok) {
+    throw new JellyfinError(
+      r.status === 404 ? 'Rating needs the Jellyfin Ratings plugin on the server.' : `Rating failed (${r.status})`,
+      r.status,
+    );
+  }
+}
+
 export async function deleteItem(session: Session, itemId: string): Promise<void> {
   const r = await fetch(`${session.server}/Items/${itemId}`, {
     method: 'DELETE',
