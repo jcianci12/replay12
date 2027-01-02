@@ -506,3 +506,32 @@ body.kbd-open .connect-form { gap: 6px; }
 .ctx-star:hover { color: #e0b23c; }
 .ctx-clear { margin-left: 6px; background: transparent; border: 0; color: #33506b; font-size: 11px; padding: 2px 4px; }
 .ctx-clear:hover { text-decoration: underline; }
+
+/* ---------- iPod-style click wheel (phone Now Playing) ---------- */
+.np-wheel { display: none; }
+@media (max-width: 760px) {
+  .np-wheel { display: flex; justify-content: center; padding: 12px 12px 6px; flex: 0 0 auto; }
+}
+.wheel-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.wheel {
+  position: relative; width: 188px; height: 188px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 30%, #fbfdff, #d6e2f0 68%, #b7c9dd);
+  border: 1px solid #9db9d4; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), inset 0 2px 4px #fff;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.wheel-ring { position: absolute; inset: 0; }
+.wheel-zone { position: absolute; color: #33506b; font-weight: 600; }
+.wheel-n { top: 10px; left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: 1px; }
+.wheel-e, .wheel-s, .wheel-w { font-size: 15px; }
+.wheel-e { right: 14px; top: 50%; transform: translateY(-50%); }
+.wheel-s { bottom: 10px; left: 50%; transform: translateX(-50%); }
+.wheel-w { left: 14px; top: 50%; transform: translateY(-50%); }
+.wheel-centre {
+  position: absolute; inset: 33%; border-radius: 50%;
+  background: radial-gradient(circle at 50% 28%, #ffffff, #c9dbee);
+  border: 1px solid #9db9d4; box-shadow: inset 0 1px 2px #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 15px; color: #1f5fa8;
+}
+.wheel-meta { display: flex; gap: 10px; font-size: 11px; color: #b9cfe4; max-width: 300px; }
+.wheel-meta span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }

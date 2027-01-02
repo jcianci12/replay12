@@ -14,6 +14,7 @@ import { getAlbums, getArtists, getTracksByAlbum } from './jellyfin/libraryDb';
 import { ColumnWidths, useColumnWidths } from './ui/columns';
 import { usePinchZoom } from './ui/pinch';
 import { longPress } from './ui/longPress';
+import { ClickWheel } from './ui/ClickWheel';
 import { loadUi, saveUi } from './ui/uiState';
 import { matchesMediaSearch, matchesSearch } from './wmp/search';
 import { logInfo } from './logging/logger';
@@ -1267,6 +1268,9 @@ function NowPlaying() {
           <span>{formatDuration(position)}</span>
           <span>{formatDuration(duration)}</span>
         </div>
+      </div>
+      <div className="np-wheel">
+        <ClickWheel />
       </div>
       <div className="np-queue">
         <div className="np-queue-head">Now playing list ({queue.length})</div>
