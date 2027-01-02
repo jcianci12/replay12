@@ -161,6 +161,7 @@ async function refreshLibraryFromServer(session: Session, hadCache: boolean): Pr
         error: null,
         librarySavedAt: Date.now(),
       });
+      applyBootPlayback();
       logInfo('library refresh saved', {
         tracks: tracks.length,
         delta: before ? tracks.length - before : undefined,
@@ -434,6 +435,103 @@ function jogMetaFor(media: WmpMedia): JogMeta {
     album: getItemInfo(media, A.albumTitle) || undefined,
     duration: media.duration || undefined,
   };
+}
+
+/** Screen / playback state saved so a cold start returns where the user left off. */
+interface SavedViewState {
+  view?: ViewMode;
+  scope?: Scope;
+  search?: string;
+  sortKey?: AudioSortKey;
+  sortDir?: 1 | -1;
+  shuffle?: boolean;
+  loop?: boolean;
+  autoRewind?: boolean;
+  queueIds?: string[];
+  queueIndex?: number;
+  currentId?: string | null;
+  position?: number;
+}
+
+const VIEW_STATE_KEY = 'replay12.viewstate.v1';
+let pendingBootState: SavedViewState | null = null;
+let bootPlaybackApplied = false;
+
+function savedViewState(): SavedViewState | null {
+  try {
+    const raw = localStorage.getItem(VIEW_STATE_KEY);
+    if (!raw) return null;
+    const j = JSON.parse(raw) as SavedViewState;
+    return j && typeof j === 'object' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistViewState(): void {
+  const s = useWmp.getState();
+  if (!s.session) return;
+  const data: SavedViewState = {
+    view: s.view,
+    scope: s.scope,
+    search: s.search,
+    sortKey: s.sortKey,
+    sortDir: s.sortDir,
+    shuffle: s.shuffle,
+    loop: s.loop,
+    autoRewind: s.autoRewind,
+    queueIds: s.queue.slice(0, 1000).map((t) => t.id),
+    queueIndex: s.queueIndex,
+    currentId: s.current?.id ?? null,
+    position: Math.round(s.position),
+  };
+  try {
+    localStorage.setItem(VIEW_STATE_KEY, JSON.stringify(data));
+  } catch {
+    /* storage full: best effort */
+  }
+}
+
+/** Rebuilds the queue, current track and paused position after the library is in memory. */
+function applyBootPlayback(): void {
+  const vs = pendingBootState;
+  if (!vs || bootPlaybackApplied) return;
+  const st = useWmp.getState();
+  if (st.tracks.length === 0) return;
+  bootPlaybackApplied = true;
+  pendingBootState = null;
+  const byId = new Map(st.tracks.map((t) => [t.id, t]));
+  const queue = (vs.queueIds ?? []).map((id) => byId.get(id)).filter((t): t is WmpMedia => !!t);
+  const current = vs.currentId ? byId.get(vs.currentId) ?? null : null;
+  if (!current) {
+    if (queue.length > 0) useWmp.setState({ queue, queueIndex: Math.max(0, Math.min(queue.length - 1, vs.queueIndex ?? 0)) });
+    logInfo('view state: no saved track to restore', {});
+    return;
+  }
+  const idx = queue.findIndex((t) => t.id === current.id);
+  const finalQueue = idx >= 0 ? queue : [current, ...queue];
+  const finalIdx = idx >= 0 ? idx : 0;
+  const pos = Math.max(0, Math.min(current.duration || 0, vs.position ?? 0));
+  useWmp.setState({
+    queue: finalQueue,
+    queueIndex: finalIdx,
+    current,
+    position: pos,
+    duration: current.duration,
+    playState: WMPPlayState.wmppsPaused,
+  });
+  const a = getAudio();
+  if (current.sourceUrl && a.src !== current.sourceUrl) a.src = current.sourceUrl;
+  const seek = () => {
+    try {
+      a.currentTime = pos / 1000;
+    } catch {
+      /* ignore */
+    }
+  };
+  if (a.readyState >= 1) seek();
+  else a.addEventListener('loadedmetadata', seek, { once: true });
+  logInfo('view state: playback restored (paused)', { track: current.name, position: pos, queue: finalQueue.length });
 }
 
 /** Track id whose audio the relay currently holds (so a play broadcast can be sent). */
@@ -739,6 +837,22 @@ export const useWmp = create<WmpState>()((set, get) => ({
   librarySavedAt: 0,
 
   restore: async () => {
+    // Bring back the screen the user left (view, search, sort, queue, track).
+    const vs = savedViewState();
+    if (vs) {
+      pendingBootState = vs;
+      set({
+        view: vs.view ?? 'songs',
+        scope: vs.scope ?? { kind: 'all' },
+        search: vs.search ?? '',
+        sortKey: vs.sortKey ?? 'name',
+        sortDir: vs.sortDir === -1 ? -1 : 1,
+        shuffle: !!vs.shuffle,
+        loop: !!vs.loop,
+        autoRewind: !!vs.autoRewind,
+      });
+      logInfo('view state restored', { view: vs.view, search: vs.search, queue: vs.queueIds?.length ?? 0 });
+    }
     const s = await loadSession();
     if (s) {
       logInfo('session restored', { provider: s.provider, server: s.server, username: s.username, userId: s.userId });
@@ -816,6 +930,7 @@ export const useWmp = create<WmpState>()((set, get) => ({
         error: null,
         librarySavedAt: cached!.savedAt,
       });
+      applyBootPlayback();
       logInfo('library cache hit', {
         key,
         ratings: ratingCount(),
@@ -1162,6 +1277,23 @@ initJog({
     };
   },
 });
+
+// Save the screen / playback state shortly after any change, and immediately when
+// the app is backgrounded or closed, so the next launch returns to the same screen.
+let viewSaveTimer: number | null = null;
+useWmp.subscribe(() => {
+  if (viewSaveTimer !== null) return;
+  viewSaveTimer = window.setTimeout(() => {
+    viewSaveTimer = null;
+    persistViewState();
+  }, 1200);
+});
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistViewState();
+  });
+  window.addEventListener('pagehide', () => persistViewState());
+}
 
 // dev-only handle for debugging/spec capture
 if (import.meta.env.DEV) (window as unknown as { __wmp?: typeof useWmp }).__wmp = useWmp;
