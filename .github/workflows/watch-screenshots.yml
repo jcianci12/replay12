@@ -1,0 +1,84 @@
+name: Apple Watch screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  watch-shots:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build watch app for the simulator
+        run: |
+          set -o pipefail
+          cd watch
+          xcodegen generate
+          xcodebuild \
+            -project Replay12Watch.xcodeproj \
+            -scheme Replay12Watch \
+            -configuration Debug \
+            -destination 'generic/platform=watchOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/watch-sim-dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tail -20
+          find "$RUNNER_TEMP/watch-sim-dd/Build/Products" -maxdepth 2 -name '*.app' -print
+
+      - name: Boot a watch simulator, install and capture
+        env:
+          DEMO_URL: https://jellyfin.tekonline.com.au
+          DEMO_USER: demo
+          DEMO_PASSWORD: Replay12Demo!2027
+        run: |
+          set -euo pipefail
+          xcrun simctl list runtimes | grep -i watch || true
+          xcrun simctl list devices available | grep -i 'Apple Watch' | head -20 || true
+          UDID=$(xcrun simctl list devices available | grep -iE 'Apple Watch (Series 1[0-9]|Ultra)' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          if [ -z "$UDID" ]; then UDID=$(xcrun simctl list devices available | grep -i 'Apple Watch' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/'); fi
+          echo "simulator: $UDID"
+          xcrun simctl list devices | grep "$UDID" || true
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP=$(find "$RUNNER_TEMP/watch-sim-dd/Build/Products" -maxdepth 2 -name 'Replay12Watch.app' | head -1)
+          echo "app: $APP"
+          xcrun simctl install "$UDID" "$APP"
+
+      - name: Capture watch screenshots
+        env:
+          DEMO_URL: https://jellyfin.tekonline.com.au
+          DEMO_USER: demo
+          DEMO_PASSWORD: Replay12Demo!2027
+        run: |
+          set -euo pipefail
+          mkdir -p shots
+          # 1. signed-out screen (Quick Connect setup)
+          xcrun simctl launch "$UDID" au.com.tekonline.replay12.watch || true
+          sleep 8
+          xcrun simctl io "$UDID" screenshot shots/watch-02-setup.png || true
+          xcrun simctl terminate "$UDID" au.com.tekonline.replay12.watch || true
+
+          # 2. signed-in browse screen: authenticate the demo user and pass the
+          #    session through UserDefaults' argument domain (-key value).
+          AUTH=$(curl -sS --max-time 30 -X POST "$DEMO_URL/Users/AuthenticateByName" \
+            -H 'Content-Type: application/json' \
+            -H 'Authorization: MediaBrowser Client="Replay12Shots", Device="ci", DeviceId="watch-shots-1", Version="1.0"' \
+            --data "{\"Username\":\"$DEMO_USER\",\"Pw\":\"$DEMO_PASSWORD\"}")
+          TOKEN=$(printf '%s' "$AUTH" | python3 -c 'import sys,json; print(json.load(sys.stdin)["AccessToken"])')
+          USER_ID=$(printf '%s' "$AUTH" | python3 -c 'import sys,json; print(json.load(sys.stdin)["User"]["Id"])')
+          echo "token length: ${#TOKEN} user: $USER_ID"
+          xcrun simctl launch "$UDID" au.com.tekonline.replay12.watch \
+            -jf.server "$DEMO_URL" -jf.token "$TOKEN" -jf.userId "$USER_ID" -jf.userName "$DEMO_USER"
+          sleep 15
+          xcrun simctl io "$UDID" screenshot shots/watch-01-library.png || true
+          ls -la shots
+          for f in shots/*.png; do file "$f"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay12-watch-screenshots
+          path: shots/*.png
+          if-no-files-found: error
