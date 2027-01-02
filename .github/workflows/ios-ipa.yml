@@ -215,6 +215,13 @@ jobs:
             MARKETING_VERSION="1.0" \
             archive | tail -40
 
+      - name: Verify watch app embedded
+        run: |
+          APP="$RUNNER_TEMP/Replay12.xcarchive/Products/Applications/App.app"
+          ls -la "$APP/Watch" || true
+          test -d "$APP/Watch/Replay12Watch.app"
+          plutil -p "$APP/Watch/Replay12Watch.app/Info.plist" | grep -E 'WKCompanionAppBundleIdentifier|CFBundleIdentifier|WKWatchOnly' || true
+
       - name: Export and upload to TestFlight
         run: |
           set -o pipefail
