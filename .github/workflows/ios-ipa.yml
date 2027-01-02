@@ -138,6 +138,34 @@ jobs:
           print('wrote', path, len(key), 'bytes')
           PY
 
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build watch app (companion)
+        run: |
+          set -o pipefail
+          cd watch
+          xcodegen generate
+          xcodebuild \
+            -project Replay12Watch.xcodeproj \
+            -scheme Replay12Watch \
+            -configuration Release \
+            -destination 'generic/platform=watchOS' \
+            -derivedDataPath "$RUNNER_TEMP/watch-dd" \
+            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            MARKETING_VERSION="1.0" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" \
+            build | tail -20
+          APP="$RUNNER_TEMP/watch-dd/Build/Products/Release-watchos/Replay12Watch.app"
+          ls -la "$APP"
+          plutil -p "$APP/Info.plist" | head -30
+          echo "WATCH_APP_PATH=$APP" >> "$GITHUB_ENV"
+
       - name: Write export options
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST

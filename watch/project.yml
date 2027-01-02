@@ -22,7 +22,11 @@ targets:
         INFOPLIST_FILE: Replay12Watch/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: au.com.tekonline.replay12.watch
         PRODUCT_NAME: Replay12Watch
-        INFOPLIST_KEY_WKWatchOnly: YES
+        # Companion watch app bundled inside the Replay 12 iOS app (Apple's watchOS
+        # export has no App Store method for a bare watch archive). It still runs
+        # independently of the phone.
+        INFOPLIST_KEY_WKCompanionAppBundleIdentifier: au.com.tekonline.replay12
+        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
         INFOPLIST_KEY_CFBundleDisplayName: Replay 12
         INFOPLIST_KEY_CFBundleShortVersionString: "1.0"
         TARGETED_DEVICE_FAMILY: "4"

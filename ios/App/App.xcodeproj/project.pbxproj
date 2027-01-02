@@ -87,6 +87,7 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				WA7C40001FED79650016851F /* Embed Watch App */,
 			);
 			buildRules = (
 			);
@@ -136,6 +137,27 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		WA7C40001FED79650016851F /* Embed Watch App */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Watch App";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ -n "$WATCH_APP_PATH" ] && [ -d "$WATCH_APP_PATH" ]; then\n  DEST="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Watch"\n  mkdir -p "$DEST"\n  rm -rf "$DEST/Replay12Watch.app"\n  cp -R "$WATCH_APP_PATH" "$DEST/"\n  echo "Embedded watch app: $WATCH_APP_PATH -> $DEST"\nelse\n  echo "WATCH_APP_PATH not set - skipping watch app embed"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXResourcesBuildPhase section */
 		504EC3021FED79650016851F /* Resources */ = {

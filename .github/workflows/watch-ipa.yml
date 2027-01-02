@@ -1,11 +1,11 @@
 name: watchOS TestFlight
 
+# NOTE: a bare watch-only archive has no App Store export method in Xcode 26/27
+# (only release-testing / enterprise / debugging, and altool rejects watchos IPAs).
+# The watch app now ships inside the Replay 12 iOS build - see ios-ipa.yml
+# ("Build watch app (companion)" + the "Embed Watch App" build phase).
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'watch/**'
-      - '.github/workflows/watch-ipa.yml'
 
 jobs:
   testflight-watch:
