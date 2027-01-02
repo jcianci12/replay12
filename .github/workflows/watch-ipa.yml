@@ -1,0 +1,96 @@
+name: watchOS TestFlight
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'watch/**'
+      - '.github/workflows/watch-ipa.yml'
+
+jobs:
+  testflight-watch:
+    # xcode-27 image: macOS 27 with Xcode 27.x (watchOS 27 SDKs).
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate watch project
+        run: |
+          cd watch
+          xcodegen generate
+          ls -la
+          xcodebuild -project Replay12Watch.xcodeproj -list
+
+      - name: Prepare App Store Connect auth key
+        env:
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          key = base64.b64decode(os.environ['ASC_KEY_P8_BASE64'])
+          path = os.path.join(os.environ['RUNNER_TEMP'], 'AuthKey.p8')
+          with open(path, 'wb') as f:
+              f.write(key)
+          os.chmod(path, 0o600)
+          print('wrote', path, len(key), 'bytes')
+          PY
+
+      - name: Write export options
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptionsWatch.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>upload</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${{ secrets.APPLE_TEAM_ID }}</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+          cat "$RUNNER_TEMP/ExportOptionsWatch.plist"
+
+      - name: Archive (signed, automatic)
+        run: |
+          set -o pipefail
+          cd watch
+          xcodebuild \
+            -project Replay12Watch.xcodeproj \
+            -scheme Replay12Watch \
+            -configuration Release \
+            -destination 'generic/platform=watchOS' \
+            -archivePath "$RUNNER_TEMP/Replay12Watch.xcarchive" \
+            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            MARKETING_VERSION="1.0" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" \
+            archive | tail -40
+
+      - name: Export and upload to TestFlight
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$RUNNER_TEMP/Replay12Watch.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptionsWatch.plist" \
+            -exportPath "$RUNNER_TEMP/export-watch" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}" | tail -60
