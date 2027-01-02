@@ -90,6 +90,7 @@ struct SetupView: View {
 struct BrowseView: View {
     @ObservedObject private var jf = Jellyfin.shared
     @ObservedObject private var player = Player.shared
+    @ObservedObject private var inbox = WatchInbox.shared
     @State private var playlists: [JFPlaylist] = []
     @State private var recent: [JFTrack] = []
     @State private var error = ""
@@ -109,6 +110,43 @@ struct BrowseView: View {
                     }
                 }
                 NavigationLink("Search") { SearchView() }
+                if !inbox.inbox.isEmpty || !inbox.errorText.isEmpty {
+                    Section("From iPhone") {
+                        if !inbox.errorText.isEmpty {
+                            Text(inbox.errorText).font(.footnote).foregroundStyle(.red)
+                        }
+                        ForEach(inbox.inbox) { item in
+                            Button {
+                                Task { await inbox.download(item) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title).lineLimit(2)
+                                    Text(inbox.busyId == item.id ? "Downloading…" : (item.artist.isEmpty ? item.album : item.artist))
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !inbox.local.isEmpty {
+                    Section("On the watch") {
+                        ForEach(Array(inbox.local.enumerated()), id: \.element.id) { i, item in
+                            Button {
+                                Player.shared.play(inbox.localTracks(), at: i)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title).lineLimit(2)
+                                    Text(item.artist.isEmpty ? item.album : item.artist)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }
                 Section("Playlists") {
                     ForEach(playlists) { p in
                         NavigationLink(p.name) {
@@ -126,7 +164,10 @@ struct BrowseView: View {
                 }
             }
             .navigationTitle("Replay 12")
-            .task { await load() }
+            .task {
+                await load()
+                await inbox.refresh()
+            }
         }
     }
 

@@ -109,6 +109,8 @@ interface WmpState {
   requestDelete: (id: string | null) => void;
   /** Sets the star rating (1-5) on the server; 0 clears it. */
   rateTrack: (id: string, stars: number) => Promise<void>;
+  /** Send a track to the Apple Watch app (relay hand-off). */
+  sendTrackToWatch: (id: string) => Promise<void>;
   /** Open WMP12-style context menu for a track at screen x/y. */
   menu: { x: number; y: number; id: string } | null;
   openMenu: (x: number, y: number, id: string) => void;
@@ -1085,6 +1087,15 @@ export const useWmp = create<WmpState>()((set, get) => ({
   },
 
   requestDelete: (id) => set({ pendingDelete: id }),
+
+  sendTrackToWatch: async (id) => {
+    const st = get();
+    const t = st.tracks.find((x) => x.id === id) ?? (st.current?.id === id ? st.current : undefined);
+    if (!t) return;
+    const { sendToWatch } = await import('../watch/sendToWatch');
+    const ok = await sendToWatch(t);
+    if (!ok) set({ error: 'Could not send "' + t.name + '" to the watch.' });
+  },
 
   openMenu: (x, y, id) => set({ menu: { x, y, id } }),
   closeMenu: () => set({ menu: null }),

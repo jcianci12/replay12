@@ -1452,7 +1452,7 @@ function Transport() {
 /* ---------- WMP12-style track context menu ---------- */
 
 function TrackMenu() {
-  const { menu, closeMenu, tracks, playTrack, rateTrack, requestDelete, current } = useWmp();
+  const { menu, closeMenu, tracks, playTrack, rateTrack, requestDelete, sendTrackToWatch, current } = useWmp();
   if (!menu) return null;
   const t = tracks.find((x) => x.id === menu.id) ?? (current?.id === menu.id ? current : undefined);
   const stars = t ? Math.round((Number(getItemInfo(t, A.userRating)) || 0) / 20) : 0;
@@ -1477,6 +1477,7 @@ function TrackMenu() {
       <div className="ctxmenu" role="menu" style={{ left, top }}>
         <button className="ctx-item" role="menuitem" onClick={() => { if (t) playTrack(t, tracks); closeMenu(); }}>Play</button>
         <button className="ctx-item" role="menuitem" onClick={playNext}>Play next</button>
+        <button className="ctx-item" role="menuitem" onClick={() => { void sendTrackToWatch(menu.id); closeMenu(); }}>Send to watch</button>
         <div className="ctx-sep" />
         <div className="ctx-label">Rate</div>
         <div className="ctx-stars" role="group" aria-label="Rate this song">

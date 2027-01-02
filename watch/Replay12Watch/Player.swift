@@ -97,7 +97,8 @@ final class Player: NSObject, ObservableObject {
     private func loadCurrent(autoplay: Bool) {
         guard queue.indices.contains(index) else { return }
         let t = queue[index]
-        guard let url = Jellyfin.shared.streamURL(t.id) else {
+        let url = WatchInbox.shared.localURL(t.id) ?? Jellyfin.shared.streamURL(t.id)
+        guard let url else {
             errorText = "Not signed in"
             return
         }

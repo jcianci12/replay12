@@ -18,6 +18,50 @@ from urllib.parse import parse_qs, urlparse
 PORT = int(os.environ.get("PORT", "8787"))
 LOG_DIR = os.environ.get("LOG_DIR", "/home/jon/replay12-logs")
 BUNDLE_DIR = os.environ.get("BUNDLE_DIR", "/home/jon/replay12-bundles")
+
+# ---------------- Watch inbox: phone -> watch track hand-off ----------------
+# The iPhone app uploads a track here ("Send to watch"); the watch app polls
+# /watch/list, downloads /watch/audio/<id>, saves the file locally and calls
+# /watch/ack/<id>. Everything lives in RAM and expires, like the Jog buffers.
+WATCH_COND = threading.Condition()
+WATCH_INBOX = {}
+WATCH_TOKEN = os.environ.get("WATCH_TOKEN", "r12w-9f3c7a2e5b1d4c6f")
+WATCH_MAX_BYTES = 200 * 1024 * 1024
+WATCH_TTL = 12 * 3600
+
+
+def _watch_cleanup(now):
+    total = 0
+    for k in list(WATCH_INBOX.keys()):
+        item = WATCH_INBOX[k]
+        if now - item["added"] > WATCH_TTL:
+            WATCH_INBOX.pop(k, None)
+            continue
+        total += len(item["data"])
+    # Oldest first when over the cap
+    for k in sorted(list(WATCH_INBOX.keys()), key=lambda x: WATCH_INBOX[x]["added"]):
+        if total <= WATCH_MAX_BYTES:
+            break
+        total -= len(WATCH_INBOX.pop(k)["data"])
+
+
+def _watch_ok(query, headers):
+    if not WATCH_TOKEN:
+        return True
+    tok = (parse_qs(query).get("token") or [""])[0] or headers.get("X-Watch-Token") or ""
+    return tok == WATCH_TOKEN
+
+
+def _watch_public(item):
+    return {
+        "id": item["id"],
+        "title": item.get("title", ""),
+        "artist": item.get("artist", ""),
+        "album": item.get("album", ""),
+        "durationMs": item.get("durationMs", 0),
+        "size": len(item["data"]),
+        "added": item["added"],
+    }
 os.makedirs(LOG_DIR, exist_ok=True)
 os.makedirs(BUNDLE_DIR, exist_ok=True)
 
@@ -361,6 +405,32 @@ code{{font-size:22px;letter-spacing:3px}}</style>
                 payload = _jog_public(room)
             self._send(200, json.dumps(payload).encode())
             return
+        if path == "/watch/list":
+            qs = parse_qs(parsed.query)
+            if not _watch_ok(parsed.query, self.headers):
+                self._send(403, b'{"error":"bad token"}')
+                return
+            now = time.time()
+            with WATCH_COND:
+                _watch_cleanup(now)
+                items = [_watch_public(v) for v in sorted(WATCH_INBOX.values(), key=lambda x: x["added"])]
+            self._send(200, json.dumps({"items": items}).encode())
+            return
+        if path.startswith("/watch/audio/"):
+            wid = path[len("/watch/audio/"):]
+            if not _watch_ok(parsed.query, self.headers):
+                self._send(403, b'{"error":"bad token"}')
+                return
+            with WATCH_COND:
+                _watch_cleanup(time.time())
+                item = WATCH_INBOX.get(wid)
+                if not item:
+                    self._send(404, b'{"error":"not found"}')
+                    return
+                data = item["data"]
+                ctype = item.get("ctype") or "audio/mpeg"
+                self._send_media(data, ctype)
+            return
         if path == "/ratings.json":
             # Song ratings imported from the Windows Media Player 12 library database
             # (wmdb User.Rating, 0-99), keyed by Jellyfin item id. Replaced by upload.
@@ -411,6 +481,50 @@ code{{font-size:22px;letter-spacing:3px}}</style>
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        if path.startswith("/watch/send/"):
+            wid = path[len("/watch/send/"):]
+            if not _watch_ok(parsed.query, self.headers):
+                self._send(403, b'{"error":"bad token"}')
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length <= 0 or length > 60 * 1024 * 1024:
+                self._send(413, b'{"error":"bad size"}')
+                return
+            payload = self.rfile.read(length)
+            qs = parse_qs(parsed.query)
+            def qs1(name):
+                return (qs.get(name) or [""])[0]
+            try:
+                dur = int(qs1("durationMs") or 0)
+            except ValueError:
+                dur = 0
+            now = time.time()
+            with WATCH_COND:
+                WATCH_INBOX[wid] = {
+                    "id": wid,
+                    "title": qs1("title"),
+                    "artist": qs1("artist"),
+                    "album": qs1("album"),
+                    "durationMs": dur,
+                    "ctype": self.headers.get("Content-Type") or "audio/mpeg",
+                    "data": payload,
+                    "added": now,
+                }
+                _watch_cleanup(now)
+            self._send(200, json.dumps({"ok": True, "size": len(payload)}).encode())
+            return
+        if path.startswith("/watch/ack/"):
+            wid = path[len("/watch/ack/"):]
+            if not _watch_ok(parsed.query, self.headers):
+                self._send(403, b'{"error":"bad token"}')
+                return
+            with WATCH_COND:
+                WATCH_INBOX.pop(wid, None)
+            self._send(200, b'{"ok":true}')
+            return
         if path.startswith("/jog/audio/") or path.startswith("/jog/art/"):
             parts = path.strip("/").split("/")
             if len(parts) != 4:
