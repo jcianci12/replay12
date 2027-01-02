@@ -146,7 +146,7 @@ button { font-family: inherit; cursor: pointer; }
 .songs-cols, .artist-cols, .group-cols, .pl-cols { background-color: transparent; }
 .listbody.simple { overflow: auto; }
 
-.songs-cols { display: grid; grid-template-columns: 3fr 64px 66px 2fr 2fr 1.2fr 56px 52px; gap: 8px; align-items: center; }
+.songs-cols { display: grid; grid-template-columns: 3fr 64px 80px 2fr 2fr 1.2fr 56px 52px; gap: 8px; align-items: center; }
 .group-cols { display: grid; grid-template-columns: 2fr 2fr 80px; gap: 8px; align-items: center; }
 .pl-cols { display: grid; grid-template-columns: 3fr 1fr; gap: 8px; align-items: center; }
 
@@ -363,7 +363,7 @@ body.kbd-open .connect-form { gap: 6px; }
 .artist-meta { display: flex; flex-direction: column; gap: 1px; font-size: 11px; padding-top: 2px; }
 .album-link { color: #1f5fa8; font-size: 12px; font-weight: 600; cursor: default; }
 .small { font-size: 11px; }
-.stars { color: #d9a520; letter-spacing: 1px; font-size: 11px; }
+.stars { color: #d9a520; letter-spacing: 0; font-size: 11px; white-space: nowrap; }
 
 
 /* ---------- right playlist pane (WMP12 "Unsaved list") ---------- */

@@ -711,7 +711,7 @@ function SongsView() {
   const list = useFilteredTracks();
   const totalMs = useMemo(() => list.reduce((n, t) => n + (t.duration || 0), 0), [list]);
   const sortedMark = (k: AudioSortKey) => (sortKey === k ? (sortDir === 1 ? ' ▲' : ' ▼') : '');
-  const cols = useColumnWidths('songs', 8, [190, 56, 68, 150, 160, 100, 56, 60]);
+  const cols = useColumnWidths('songs', 8, [190, 56, 84, 150, 160, 100, 56, 60]);
   const headRef = useRef<HTMLDivElement>(null);
   const q = search.trim();
   // WMP12 "Matches in your library for 'X'" counts, across the whole library.
