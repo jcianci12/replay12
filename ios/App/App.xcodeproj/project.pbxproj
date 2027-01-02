@@ -155,7 +155,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ -n "$WATCH_APP_PATH" ] && [ -d "$WATCH_APP_PATH" ]; then\n  DEST="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Watch"\n  mkdir -p "$DEST"\n  rm -rf "$DEST/Replay12Watch.app"\n  cp -R "$WATCH_APP_PATH" "$DEST/"\n  echo "Embedded watch app: $WATCH_APP_PATH -> $DEST"\nelse\n  echo "WATCH_APP_PATH not set - skipping watch app embed"\nfi\n";
+			shellScript = "if [ -n \"$WATCH_APP_PATH\" ] && [ -d \"$WATCH_APP_PATH\" ]; then\n  DEST=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Watch\"\n  mkdir -p \"$DEST\"\n  rm -rf \"$DEST/Replay12Watch.app\"\n  cp -R \"$WATCH_APP_PATH\" \"$DEST/\"\n  echo \"Embedded watch app: $WATCH_APP_PATH -> $DEST\"\nelse\n  echo \"WATCH_APP_PATH not set - skipping watch app embed\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
