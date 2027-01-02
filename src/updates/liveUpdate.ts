@@ -31,15 +31,14 @@ let checking = false;
 let started = false;
 
 /**
- * A bundle that has been downloaded but NOT staged yet.
+ * Updates are applied ONLY during app startup.
  *
- * Staging (CapacitorUpdater.next) makes the plugin swap the web bundle when the
- * app goes to the background, which reloads the WebView and stops playback. So a
- * staged update must never be armed while music is playing (or a Jog room is
- * open): download now, arm it as soon as playback is idle.
+ * Capgo swaps to a staged bundle when the app goes to the background, which
+ * reloads the WebView and stops playback (seen in the 2027-01-02 logs: hidden at
+ * 07:20:03, app boot with the new bundle at 07:20:08). So we never arm a bundle
+ * in a running session: check -> download -> next() -> reload() happens once at
+ * launch, before there is anything playing.
  */
-let pendingBundleId: string | null = null;
-
 function musicActive(): boolean {
   const st = useWmp.getState();
   if (getJogState().active) return true;
@@ -49,18 +48,7 @@ function musicActive(): boolean {
   );
 }
 
-/** Arms the downloaded bundle once nothing is playing. Returns true if it was armed. */
-function stageIfIdle(): boolean {
-  if (!pendingBundleId || musicActive()) return false;
-  const id = pendingBundleId;
-  pendingBundleId = null;
-  void CapacitorUpdater.next({ id })
-    .then(() => logInfo('live updates: staged for next launch', { id, deferred: true }))
-    .catch((e) => logWarn('live updates: stage failed', { error: e instanceof Error ? e.message : String(e) }));
-  return true;
-}
-
-export async function checkForUpdate(): Promise<void> {
+export async function checkForUpdate(applyNow = false): Promise<void> {
   if (!Capacitor.isNativePlatform() || !MANIFEST_URL || checking) return;
   checking = true;
   try {
@@ -74,22 +62,22 @@ export async function checkForUpdate(): Promise<void> {
       logInfo('live updates: up to date', { version: currentVersion });
       return;
     }
-    logInfo('live updates: update available', { current: currentVersion, next: manifest.version, url: manifest.url });
+    logInfo('live updates: update available', { current: currentVersion, next: manifest.version, url: manifest.url, applyNow });
     const bundle = await CapacitorUpdater.download({
       url: manifest.url,
       version: manifest.version,
       checksum: manifest.checksum,
     });
     logInfo('live updates: downloaded', { id: bundle.id, version: bundle.version, checksum: bundle.checksum });
-    pendingBundleId = bundle.id;
-    if (stageIfIdle()) {
-      logInfo('live updates: staged for next launch', { id: bundle.id, version: bundle.version, notes: manifest.notes });
-    } else {
-      logInfo('live updates: downloaded, holding until playback stops', {
-        id: bundle.id,
-        version: bundle.version,
-      });
+    if (!applyNow || musicActive()) {
+      // Never arm a bundle mid-session: it would be applied on backgrounding and
+      // stop the music. The next cold start will download and apply it instead.
+      logInfo('live updates: downloaded, not staged (applies at next launch)', { version: bundle.version });
+      return;
     }
+    await CapacitorUpdater.next({ id: bundle.id });
+    logInfo('live updates: applied at startup, reloading', { id: bundle.id, version: bundle.version, notes: manifest.notes });
+    await CapacitorUpdater.reload();
   } catch (e) {
     logWarn('live updates: check failed', { error: e instanceof Error ? e.message : String(e) });
   } finally {
@@ -116,25 +104,7 @@ export async function initLiveUpdates(): Promise<void> {
     logInfo('live updates: disabled (no VITE_LIVE_UPDATE_URL)', {});
     return;
   }
-  // Check on launch, when returning to foreground, and every 5 minutes while visible.
-  void checkForUpdate();
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void checkForUpdate();
-  });
-  window.setInterval(() => {
-    if (document.visibilityState === 'visible') void checkForUpdate();
-  }, CHECK_INTERVAL_MS);
-  // Arm a held bundle as soon as music stops (pause/stop/end of queue) or when the
-  // app is hidden while idle.
-  let stageTimer: number | null = null;
-  useWmp.subscribe(() => {
-    if (!pendingBundleId || stageTimer !== null) return;
-    stageTimer = window.setTimeout(() => {
-      stageTimer = null;
-      stageIfIdle();
-    }, 800);
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') stageIfIdle();
-  });
+  // Startup only. No periodic / visibility checks: a staged bundle would be
+  // swapped in when the app goes to the background and stop playback.
+  await checkForUpdate(true);
 }
